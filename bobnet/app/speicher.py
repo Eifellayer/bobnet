@@ -55,7 +55,11 @@ FELDER = ("titel", "kurz", "art", "dauer", "langzeit_grund", "projekt", "stand",
 
 _STOPP = set("der die das den dem des ein eine einer eines einem einen und oder aber ist sind war im in am an auf aus "
              "bei mit von vom zu zum zur für fuer wie was wer wo wann warum welche welcher welches ich du wir ihr mein "
-             "meine dein deine hat haben wird werden nicht auch noch nur the and for with what how".split())
+             "meine dein deine hat haben wird werden nicht auch noch nur es sich man dass kein keine keinen so da dann wenn als kann "
+             "soll gibt denn mal bitte dieser diese dieses the and for with what how".split())
+
+
+ABSCHNITT_WORTE = 110
 
 
 class Ablehnung(ValueError):
@@ -197,6 +201,7 @@ class Speicher:
         self.suche = SuchStand()
         self.haus_stand: dict[str, Any] = {"zustand": "wartet" if einst.haus_uebernehmen else "aus"}
         self._vault: Any = None
+        self._mit_bedeutung = False
         self._ende = threading.Event()
         self._merk: dict[str, tuple[int, int, Notiz]] = {}
         self._nutzung_datei = daten / "log" / "nutzung.json"
@@ -253,7 +258,8 @@ class Speicher:
     def _vault_bauen(self, anbieter: Any) -> Any:
         from markdown_vault_mcp.vault import Vault, VaultSettings
 
-        index = self.daten / "index" / (dateiname(self.einst.modellname or "") if anbieter else "stichwort")
+        # Kurze Abschnitte: Lange, gemischte Texte ähneln jeder Frage ein bisschen und verdrängen sonst die richtigen Treffer.
+        index = self.daten / "index" / f"{dateiname(self.einst.modellname or '') if anbieter else 'stichwort'}-{ABSCHNITT_WORTE}"
         index.mkdir(parents=True, exist_ok=True)
         return Vault(
             source_dir=self.wurzel,
@@ -264,7 +270,8 @@ class Speicher:
                 searchable_frontmatter_fields=["titel", "kurz", "schlagworte", "art"],
                 title_field="titel", okf_mode="off", conventions_file=None,
                 embed_input="context+fields" if anbieter else None,
-                chunks_per_file=2, snippet_words=60, embedding_batch_size=4, chunk_overlap_words=40,
+                chunks_per_file=2, snippet_words=60, embedding_batch_size=4,
+                max_chunk_words=ABSCHNITT_WORTE, max_chunk_chars=ABSCHNITT_WORTE * 9, chunk_overlap_words=12,
             ),
             embedding_provider=anbieter,
         )
@@ -312,7 +319,7 @@ class Speicher:
             anzahl = neu.index.build_embeddings()
             with self.sperre:
                 neu.index.reindex()
-                alt, self._vault = self._vault, neu
+                alt, self._vault, self._mit_bedeutung = self._vault, neu, anbieter is not None
         except Exception:
             neu.close()
             raise
@@ -397,25 +404,34 @@ class Speicher:
         """Verbindet die Suche nach Bedeutung mit einem einfachen, umlautfesten Wortvergleich."""
         anfang = time.perf_counter()
         notizen = {n.pfad: n for n in self.alle(*SUCHBAR) if not art or n.art == art}
-        with self.sperre:
-            gefunden = {r.path: r for r in self._vault.reader.search(frage, limit=anzahl * 2, filters={"art": art} if art else None)
-                        if r.path in notizen}
         worte = suchworte(frage)
+        # Der eigene Wortvergleich unten kennt Umlaute und Wortstämme, die Bibliothek sucht deshalb nur nach Bedeutung.
+        # Ohne Modell bekommt sie die Frage ohne Füllwörter, weil sie dort jedes Wort verlangt.
+        with self.sperre:
+            text = frage if self._mit_bedeutung else " ".join(w for w in re.findall(r"\w+", frage) if w.lower() not in _STOPP)
+            funde = self._vault.reader.search(text, limit=anzahl * 2, mode="semantic" if self._mit_bedeutung else "keyword",
+                                              filters={"art": art} if art else None) if text.strip() else []
+            gefunden = {r.path: r for r in funde if r.path in notizen}
         punkte: dict[str, float] = {}
         anteil: Counter[str] = Counter()
+        deckung: dict[str, float] = {}  # wie viel vom Gewicht der Frage die Notiz wörtlich enthält
+        gesamt = 0.0
         for wort in worte:
             funde = {p: (3 if wort in t else 0) + (2 if wort in k else 0) + (1 if wort in i else 0)
                      for p, n in notizen.items() for t, k, i in (n.falte,) if wort in t or wort in k or wort in i}
-            selten = math.log(1 + len(notizen) / len(funde)) if funde else 0  # häufige Wörter sagen wenig aus
+            selten = math.log(1 + len(notizen) / max(1, len(funde)))  # häufige Wörter sagen wenig aus
+            gesamt += selten
             for p, w in funde.items():
                 punkte[p] = punkte.get(p, 0) + w * selten
                 anteil[p] += 1
+                deckung[p] = deckung.get(p, 0) + selten * (1 if w > 1 else 0.5)  # nur im Text erwähnt zählt halb
         rang: dict[str, float] = {}
-        for reihe in (list(gefunden), sorted(punkte, key=lambda p: -punkte[p])[: anzahl * 3]):
-            for platz, p in enumerate(reihe):
-                rang[p] = rang.get(p, 0) + 1 / (10 + platz)
+        for platz, p in enumerate(gefunden):
+            rang[p] = 1 / (10 + platz)
+        for platz, p in enumerate(sorted(punkte, key=lambda p: -punkte[p])[: anzahl * 3]):
+            rang[p] = rang.get(p, 0) + (0.2 + 0.8 * deckung[p] / gesamt) / (10 + platz)
         for p in rang:
-            rang[p] += 0.1 * anteil[p] / max(1, len(worte))
+            rang[p] += 0.1 * deckung.get(p, 0) / (gesamt or 1)
             if notizen[p].ordner == HAUS and "(ausgeschaltet)" in str(notizen[p].kopf.get("kurz")):
                 rang[p] *= 0.8  # was gerade läuft, ist meistens gemeint
         ergebnis = []

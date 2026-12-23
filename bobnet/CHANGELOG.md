@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.1.2
+
+- Bessere Treffer: Die Suche vergleicht jetzt kürzere Abschnitte, und beiläufig erwähnte Wörter zählen weniger.
+
 ## 0.1.1
 
 - Ausgeschaltete Automationen sind in den Notizen jetzt als ausgeschaltet gekennzeichnet und stehen in der Suche hinter den aktiven.

@@ -231,9 +231,7 @@ class Trigramme:
     embed_documents = embed_queries = embed
 
 
-def test_umschalten_auf_bedeutungssuche(sp):
-    n, _ = merken(sp)
-    merken(sp, titel="Fritzbox: Standort Flur", inhalt="Die Fritzbox steht im Flur auf dem Schrank.")
+def ersatzmodell():
     from markdown_vault_mcp.providers import FastEmbedProvider
 
     class Anbieter(FastEmbedProvider):
@@ -247,14 +245,30 @@ def test_umschalten_auf_bedeutungssuche(sp):
                 query_embed = passage_embed = embed
             self._model = M()
 
+    return Anbieter()
+
+
+def test_umschalten_auf_bedeutungssuche(sp):
+    n, _ = merken(sp)
+    merken(sp, titel="Fritzbox: Standort Flur", inhalt="Die Fritzbox steht im Flur auf dem Schrank.")
     object.__setattr__(sp.einst, "suchmodell", "klein")
-    assert sp._vault_bauen_mit(Anbieter()) >= 2
+    assert sp._vault_bauen_mit(ersatzmodell()) >= 2
     sp.suche.zustand = "aktiv"
     assert sp.finden("Wärmepumpe")[0].notiz.pfad == n.pfad and sp.finden("Wärmepumpe")[0].woertlich
     neu, _ = merken(sp, titel="Zisterne im Garten", inhalt="Die Zisterne fasst 5000 Liter.")
     assert sp.finden("Zisterne")[0].notiz.pfad == neu.pfad
     fremd = sp.finden("Motorradreifen Luftdruck")
     assert not any(t.woertlich for t in fremd)  # ähnlich ja, aber als unsicher gekennzeichnet
+
+
+def test_fuellwoerter_ziehen_nichts_nach_vorn(sp):
+    for i in range(12):
+        merken(sp, titel=f"Heizung Raum {i}: Ablauf", kurz=f"Ablauf der Heizung in Raum {i}.", trotzdem_neu=True,
+               inhalt="Wo das Fenster offen ist, geht das Ventil zu. Wer das ist und was das macht, ist das, was das Haus will. " * 6)
+    ziel, _ = merken(sp, titel="Testdrache: Wohnort", kurz="Der Testdrache wohnt im Schuhkarton.", inhalt="Rot, aus Filz.")
+    assert not sp.finden("Wo ist das, was der Testdracke ist?")  # nur Füllwörter und ein unbekanntes Wort
+    sp._vault_bauen_mit(ersatzmodell())
+    assert sp.finden("Das ist Testdracke")[0].notiz.pfad == ziel.pfad  # ähnlich, aber kein Wort gleich
 
 
 def test_kurz_und_langzeit(tmp_path):
