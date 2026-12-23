@@ -423,7 +423,7 @@ async function klaeren() {
 
 async function kis() {
   const [d] = await Promise.all([rufen("kis"), ueberblick()]);
-  const fremde = d.protokoll.filter((p) => p.ergebnis !== "ok");
+  const fremde = d.protokoll.filter((p) => p.ergebnis !== "ok"), nebenbei = d.protokoll.find((p) => p.aktion === "Nachgesehen");
   const nochmal = (aktion, daten, text) => async () => { await rufen(aktion, daten); melden(text); await zeigen(); };
   return [titelzeile("KIs", "Nur wer hier steht, kommt an deine Notizen. Alle anderen werden abgewiesen."),
     el("section", { class: "abschnitt" }, d.kis.length ? d.kis.map((k) => el("div", { class: `zugang ${k.gesperrt ? "gesperrt" : ""}` }, wappen(k.name),
@@ -432,7 +432,8 @@ async function kis() {
         knopf(k.gesperrt ? "Entsperren" : "Sperren", nochmal("ki_sperren", { id: k.id, gesperrt: !k.gesperrt }, k.gesperrt ? `${k.name} darf wieder hinein.` : `${k.name} ist ausgesperrt.`)),
         knopf("Entfernen", async () => { if (await fragen(`${k.name} entfernen?`, "Die KI muss sich danach neu verbinden. Ihre Notizen bleiben erhalten.", "Entfernen", "weg")) await nochmal("ki_entfernen", { id: k.id }, "Entfernt.")(); }, "weg")))) : el("p", { class: "leer" }, "Noch ist keine KI verbunden.")),
     el("div", { class: "zweispaltig" }, el("section", { class: "abschnitt" }, el("h2", {}, "KI verbinden"), kopplung(d)),
-      el("section", { class: "abschnitt" }, el("h2", {}, "Wurde jemand abgewiesen?"), fremde.length ? el("ul", { class: "projekte" }, fremde.slice(0, 12).map((p) => el("li", {}, el("p", {}, p.wer), el("p", { class: "klein" }, `${p.ergebnis.replace("abgewiesen: ", "")}, ${p.anzahl > 1 ? `${p.anzahl} Mal, ` : ""}${seitZeit(p.zeit)}`)))) : el("p", { class: "leer" }, "Bisher hat niemand Fremdes angeklopft.")))];
+      el("section", { class: "abschnitt" }, el("h2", {}, "Wurde jemand abgewiesen?"), fremde.length ? el("ul", { class: "projekte" }, fremde.slice(0, 12).map((p) => el("li", {}, el("p", {}, p.wer), el("p", { class: "klein" }, `${p.ergebnis.replace("abgewiesen: ", "")}, ${p.anzahl > 1 ? `${p.anzahl} Mal, ` : ""}${seitZeit(p.zeit)}`)))) : el("p", { class: "leer" }, "Bisher hat niemand Fremdes angeklopft."),
+        nebenbei && el("p", { class: "klein" }, `Über Home Assistant hat ${seitZeit(nebenbei.zeit)} ein Programm hier nachgesehen, zum Beispiel eine KI mit Zugriff auf deinen Server.`)))];
 }
 
 function kopplung(d) {

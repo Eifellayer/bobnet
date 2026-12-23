@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.1.3
+
+- Programme und KIs mit Zugriff auf Home Assistant können auf deiner Seite nur noch nachsehen. Schreiben, Codes und Rechte gehen dort nur im Browser.
+- Wer Dateien direkt im Ordner ändert, steht im Blog als „Jemand“ und nicht mehr als „Du“. Geänderte Regeln stehen dort eigens.
+
 ## 0.1.2
 
 - Bessere Treffer: Die Suche vergleicht jetzt kürzere Abschnitte, und beiläufig erwähnte Wörter zählen weniger.

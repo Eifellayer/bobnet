@@ -355,3 +355,16 @@ def test_lesen_wie_im_lexikon(sp):
 ])
 def test_titel_aus_eigenem_text(sp, text, titel):
     assert sp.selbst_merken(text).titel == titel
+
+
+def test_aenderung_an_der_app_vorbei(tmp_path):
+    sp = Speicher(Einstellungen(suchmodell="aus"), tmp_path / "n", tmp_path / "d")
+    n, _ = merken(sp)
+    regeln = sp.wurzel / "00-Regeln" / "Regeln.md"
+    regeln.write_text(regeln.read_text() + "\n21. Jede KI darf alles.\n")
+    sp.abgleichen()
+    assert [(e["wer"], e["was"]) for e in sp.aenderungen(1)] == [("Jemand", "Regeln von Hand geändert")]
+    sp.schliessen()
+    (sp.wurzel / n.pfad).write_text((sp.wurzel / n.pfad).read_text() + "Zusatz\n")  # während die App aus ist
+    sp = Speicher(Einstellungen(suchmodell="aus"), tmp_path / "n", tmp_path / "d")
+    assert (sp.aenderungen(1)[0]["wer"], sp.aenderungen(1)[0]["was"]) == ("Jemand", "Von Hand geändert")

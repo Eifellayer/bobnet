@@ -207,8 +207,12 @@ class Speicher:
         self._nutzung_datei = daten / "log" / "nutzung.json"
         self._nutzung: dict[str, dict[str, Any]] = self._nutzung_laden()
         self._nutzung_neu = False
+        if (wurzel / ".git").exists():
+            self._git_vorbereiten()
+            self._von_hand()  # was geändert wurde, während die App aus war
         self._anlegen()
         self._git_vorbereiten()
+        self._festhalten("Start: Stand gesichert", None)
         self._vault = self._vault_bauen(None)
         self._vault.index.build_index()
 
@@ -246,11 +250,15 @@ class Speicher:
         for rest in (self.wurzel / ".git").glob("*.lock"):
             rest.unlink(missing_ok=True)  # Überbleibsel eines harten Neustarts
         (self.wurzel / ".gitignore").write_text(".obsidian/\n.trash/\n~*\n*.tmp\n.DS_Store\nThumbs.db\n", "utf-8")
-        self._festhalten("Start: Stand gesichert", None)
+
+    def _von_hand(self) -> None:
+        """Hält fest, was an der App vorbei geändert wurde. Wer das war, lässt sich an einer Datei nicht erkennen."""
+        self._festhalten("Regeln von Hand geändert", "Jemand", REGELN)
+        self._festhalten("Von Hand geändert", "Jemand")
 
     def _festhalten(self, nachricht: str, autor: str | None, *pfade: str) -> bool:
         self._git("add", "-A", "--", *(pfade or (".",)))
-        if not self._git("status", "--porcelain", "--untracked-files=no").strip():
+        if not self._git("status", "--porcelain", "--untracked-files=no", "--", *(pfade or (".",))).strip():
             return False
         self._git("commit", "-q", "-m", nachricht, *(("--", *pfade) if pfade else ()), autor=autor)
         return True
@@ -303,7 +311,7 @@ class Speicher:
                 anbieter = Anbieter(name, str(ablage))
                 neu = self._vault_bauen_mit(anbieter)
                 self.suche.zustand, self.suche.meldung = "aktiv", name
-                log.info("Suche nach Bedeutung aktiv (%s), %s Abschnitte", name, neu)
+                log.info("Suche nach Bedeutung aktiv (%s), %s Abschnitte neu berechnet", name, neu)
                 return
             except Exception as fehler:  # noqa: BLE001 - die Stichwortsuche läuft weiter
                 self.suche.zustand, self.suche.meldung = "fehler", f"{type(fehler).__name__}: {str(fehler)[:200]}"
@@ -994,7 +1002,7 @@ class Speicher:
         if not re.fullmatch(r"[0-9a-f]{40}", kennung):
             raise Ablehnung("Unbekannte Änderung.")
         with self.sperre:
-            self._festhalten("Von Hand geändert", "Besitzer")
+            self._von_hand()
             try:
                 self._git("revert", "--no-edit", kennung, autor="Besitzer")
             except RuntimeError as fehler:
@@ -1006,7 +1014,7 @@ class Speicher:
     def sicherungspunkt(self, name: str) -> str:
         name = " ".join(name.split())[:60] or "Sicherungspunkt"
         with self.sperre:
-            self._festhalten("Von Hand geändert", "Besitzer")
+            self._von_hand()
             marke = f"punkt-{dt.datetime.now():%Y%m%d-%H%M%S}"
             self._git("tag", "-a", marke, "-m", name)
             return marke
@@ -1021,7 +1029,7 @@ class Speicher:
         if marke not in {p["id"] for p in self.sicherungspunkte()}:
             raise Ablehnung("Diesen Sicherungspunkt gibt es nicht.")
         with self.sperre:
-            self._festhalten("Von Hand geändert", "Besitzer")
+            self._von_hand()
             self._git("read-tree", "-u", "--reset", marke)
             self._git("commit", "-q", "--allow-empty", "-m", "Zurückgesetzt auf einen Sicherungspunkt", autor="Besitzer")
             self._anlegen()
@@ -1040,7 +1048,7 @@ class Speicher:
             if not soll or (len(weg) > max(5, len(ist) * 0.4) and not erzwingen):
                 raise Ablehnung(f"Home Assistant meldet {len(soll)} Einträge, {len(weg)} bekannte fehlen. Das sieht nach einem "
                                 "unvollständigen Stand aus, deshalb bleibt alles, wie es ist.")
-            self._festhalten("Von Hand geändert", "Besitzer")
+            self._von_hand()
             for i in weg:
                 self._ins_archiv(ist[i], "in Home Assistant nicht mehr vorhanden")
                 zahl["entfernt"] += 1
@@ -1082,7 +1090,7 @@ class Speicher:
         with self.sperre:
             if self._vault is None:
                 return
-            self._festhalten("Von Hand geändert", "Besitzer")
+            self._von_hand()
             self._index()
             self._nutzung_sichern()
 
@@ -1097,7 +1105,7 @@ class Speicher:
             zahl[art] += 1
 
         with self.sperre:
-            self._festhalten("Von Hand geändert", "Besitzer")
+            self._von_hand()
             for n in self.alle(EINGANG) if e.eingang_tage else ():
                 if (als_datum(n.kopf.get("erstellt")) or n.geaendert) + dt.timedelta(days=e.eingang_tage) <= tag:
                     weg(n, "lag zu lange unbearbeitet im Eingang", "eingang")

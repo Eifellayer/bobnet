@@ -21,7 +21,7 @@ import einstellungen
 from einstellungen import DATEN, LAUF, PORT_MCP, PORT_SEITE, VERSION
 from logbuch import Logbuch
 from seite import seite_bauen
-from speicher import Speicher
+from speicher import HAUS, Speicher
 from werkzeuge import bauen
 from zugang import NurSchluessel, Tor, Zugaenge, dienstname
 
@@ -174,7 +174,7 @@ async def laufen() -> None:
     speicher = await asyncio.to_thread(Speicher, einst)
     speicher.bedeutungssuche_starten()
     adresse = adresse_ermitteln(einst)
-    log.info("BobNet %s, %s Notizen, öffentliche Adresse: %s", VERSION, len(speicher.alle()), adresse or "keine")
+    log.info("BobNet %s, %s Notizen, dazu %s aus Home Assistant, öffentliche Adresse: %s", VERSION, len(speicher.alle()), len(speicher.alle(HAUS)), adresse or "keine")
 
     server = [
         uvicorn.Server(uvicorn.Config(mcp_app(speicher, zugaenge, logbuch, adresse), host="0.0.0.0", port=PORT_MCP, log_level="warning",

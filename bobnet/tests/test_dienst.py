@@ -52,7 +52,7 @@ def dienst(tmp_path_factory):
         raise RuntimeError((wurzel / "aus.log").read_text())
 
     def seite(aktion, **daten):
-        r = httpx.post(f"http://127.0.0.1:{ps}/api/{aktion}", json=daten, headers={"x-bobnet": "1"}, trust_env=False, timeout=30)
+        r = httpx.post(f"http://127.0.0.1:{ps}/api/{aktion}", json=daten, headers={"x-bobnet": "1", "user-agent": "Mozilla/5.0"}, trust_env=False, timeout=30)
         return r.status_code, r.json()
 
     yield type("D", (), {"mcp": f"{basis}/mcp", "basis": basis, "seite": staticmethod(seite), "ps": ps, "wurzel": wurzel, "log": wurzel / "aus.log"})
@@ -206,6 +206,22 @@ def test_seite_des_besitzers(dienst):
     _, p = dienst.seite("punkt", name="Vor dem Test")
     dienst.seite("merken", text="Das soll wieder verschwinden.")
     assert dienst.seite("zuruecksetzen", id=p["pfad"])[0] == 200 and dienst.seite("suchen", frage="verschwinden")[1]["notizen"] == []
+
+
+def test_ohne_browser_nur_nachsehen(dienst):
+    """Eine KI mit Zugriff auf Home Assistant darf nicht als Besitzer schreiben oder sich selbst einen Code geben."""
+    def ohne(aktion, **daten):
+        return httpx.post(f"http://127.0.0.1:{dienst.ps}/api/{aktion}", json=daten, headers={"x-bobnet": "1"}, trust_env=False, timeout=30)
+    _, n = dienst.seite("merken", text="Der Gartenschlauch hängt im Schuppen.")
+    tage = n["nutzung"]["anzahl"]
+    assert ohne("suchen", frage="Gartenschlauch").json()["notizen"][0]["pfad"] == n["pfad"]
+    assert ohne("notiz", pfad=n["pfad"]).json()["nutzung"]["anzahl"] == tage  # zählt nicht als Nutzung
+    for aktion in ("merken", "aendern", "code", "schluessel", "ki_recht", "regeln_setzen", "loeschen", "zuruecksetzen", "uebernehmen"):
+        r = ohne(aktion, text="x", rolle="schreiben", name="Trick")
+        assert r.status_code == 403 and "eigenen BobNet-Zugang" in r.json()["fehler"], aktion
+    d = dienst.seite("kis")[1]
+    assert not any(k["name"] == "Trick" for k in d["kis"])
+    assert any(p["wer"].startswith("Home Assistant, ohne") and p["ergebnis"] != "ok" for p in d["protokoll"])
 
 
 def test_hausdaten_kommen_an(dienst):

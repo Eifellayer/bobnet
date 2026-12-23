@@ -36,6 +36,13 @@ _SAETZE = {
 }
 _NEBENBEI = ("Prüfdaten", "Start:")
 
+# Ohne Browser kommt hier an, wer Home Assistant bedienen darf, zum Beispiel eine KI über den Home-Assistant-Connector.
+# Sie darf nur nachsehen und soll zum Schreiben ihren eigenen Zugang nehmen. Sonst stünde unter „Du“ etwas, was der Besitzer
+# nicht getan hat, und eine KI könnte sich selbst einen Code ausstellen. Das schützt vor Versehen, nicht vor Absicht: Wer
+# Home Assistant voll steuert, kann sich als Browser ausgeben oder die Dateien direkt ändern.
+OHNE_BROWSER = "Home Assistant, ohne Browser"
+NUR_NACHSEHEN = frozenset({"ueberblick", "suchen", "liste", "notiz", "verlauf", "karte", "unterschied", "kis", "statistik", "regeln", "punkt"})
+
 
 def satz(eintrag: dict[str, str]) -> dict[str, str] | None:
     """Macht aus einem Verlaufseintrag einen Satz, den man ohne Technikwissen versteht."""
@@ -51,6 +58,8 @@ def satz(eintrag: dict[str, str]) -> dict[str, str] | None:
         text = "hat den Speicher auf einen Sicherungspunkt zurückgesetzt"
     elif was.startswith("Hausdaten: "):
         text = f"hat seine Gerätedaten abgeglichen: {was.removeprefix('Hausdaten: ')}"
+    elif was == "Regeln von Hand geändert":
+        text = "hat die Regeln direkt in der Datei geändert"
     elif was == "Von Hand geändert":
         text = "hat Dateien direkt im Ordner geändert"
     else:
@@ -146,7 +155,8 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
 
     def oeffnen(d: dict) -> dict:
         n = speicher.lesen(str(d["pfad"]), (*SUCHBAR, ARCHIV, EINGANG))
-        speicher.benutzt(n.pfad)
+        if not d.get("_ohne_browser"):
+            speicher.benutzt(n.pfad)
         return _ganz(speicher, n)
 
     def verlauf(d: dict) -> dict:
@@ -252,6 +262,15 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
             return JSONResponse({"fehler": "Das gibt es nicht."}, 404)
         try:
             daten = json.loads(await request.body() or b"{}")
+            if not request.headers.get("user-agent", "").startswith("Mozilla/"):
+                name = request.path_params["aktion"]
+                if name not in NUR_NACHSEHEN:
+                    zugaenge.notieren(OHNE_BROWSER, name, ergebnis="abgewiesen: wollte an deiner Stelle etwas ändern")
+                    return JSONResponse({"fehler": "Diese Seite gehört dem Besitzer. Ohne Browser kannst du hier nur nachsehen. "
+                                                   "Zum Schreiben nimm deinen eigenen BobNet-Zugang."}, 403)
+                daten["_ohne_browser"] = True
+                if name in ("suchen", "notiz", "liste", "punkt"):
+                    zugaenge.notieren(OHNE_BROWSER, "Nachgesehen", str(daten.get("frage") or daten.get("pfad") or name))
             return JSONResponse(await asyncio.to_thread(aktion, daten), headers={"Cache-Control": "no-store"})
         except (Ablehnung, KeyError, ValueError) as fehler:
             text = str(fehler) if isinstance(fehler, (Ablehnung, ValueError)) and not isinstance(fehler, json.JSONDecodeError) else "Angaben fehlen."

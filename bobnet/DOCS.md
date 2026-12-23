@@ -31,6 +31,8 @@ Programme im Heimnetz, zum Beispiel Claude Code, verbindest du mit einem Schlüs
 
 Keine KI kann endgültig löschen, die Regeln ändern oder etwas in Home Assistant steuern. Was eine KI liest, geht an ihren Anbieter. Schreib deshalb nichts hinein, was dort nicht hin soll.
 
+**Hat eine KI schon Zugriff auf deinen Server?** Dann gib ihr trotzdem einen eigenen Zugang mit Code. Nur so steht im Blog, was sie eingetragen hat, und nur so gelten ihre Rechte. Auf deiner BobNet-Seite kann sie ohne Browser nur nachsehen. Ganz aussperren lässt sie sich nicht: Wer Home Assistant voll steuern darf, kommt auch an die Dateien von BobNet.
+
 ## Kurzzeit und Langzeit
 
 Neues landet in der **Kurzzeit**. Öffnet es 90 Tage lang niemand, kommt es ins Archiv, nach weiteren 90 Tagen löscht die App es. Wird es an mehreren Tagen gebraucht, steigt es in die **Langzeit** auf.
