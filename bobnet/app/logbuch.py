@@ -98,7 +98,7 @@ class Logbuch:
                 elif not z["woertlich"]:
                     aehnlich[text] += 1
             if z["ergebnis"] == "abgelehnt":
-                gruende[f"{z['werkzeug']}: {z['grund'][:110]}"] += 1
+                gruende[f"{z['werkzeug']}: {z['grund'].removeprefix('Abgelehnt: ')}"] += 1
             elif z["ergebnis"] == "fehler":
                 fehler.append({"zeit": time.strftime("%d.%m.%Y %H:%M", time.localtime(z["zeit"])), "werkzeug": z["werkzeug"],
                                "wer": z["wer"], "grund": z["grund"]})

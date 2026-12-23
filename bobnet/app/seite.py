@@ -19,7 +19,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from einstellungen import INGRESS_VON, LAUF, PORT_MCP, VERSION
 from logbuch import Logbuch
-from speicher import AKTIV, ARCHIV, EINGANG, HAUS, SUCHBAR, Ablehnung, Notiz, Speicher, als_datum
+from speicher import AKTIV, ARCHIV, EINGANG, HAUS, SUCHBAR, Ablehnung, Notiz, Speicher, als_datum, falten
 from zugang import ROLLEN, Zugaenge
 
 log = logging.getLogger("seite")
@@ -59,7 +59,7 @@ def satz(eintrag: dict[str, str]) -> dict[str, str] | None:
     if wer == "Du":
         text = re.sub(r"^hat ", "hast ", text)
         text = text.replace("hast sich", "hast dir")
-    return {"id": eintrag["id"], "zeit": eintrag["zeit"], "wer": wer, "satz": f"{wer} {text}."}
+    return {"id": eintrag["id"], "zeit": eintrag["zeit"], "wer": wer, "satz": f"{wer} {text}.", "pfad": eintrag.get("pfad", "")}
 
 
 def _kurz(speicher: Speicher, n: Notiz, auszug: str = "") -> dict[str, Any]:
@@ -74,16 +74,18 @@ def _kurz(speicher: Speicher, n: Notiz, auszug: str = "") -> dict[str, Any]:
 
 
 def _ganz(speicher: Speicher, n: Notiz) -> dict[str, Any]:
-    def titel(pfad: str) -> dict[str, str] | None:
+    def ziel(pfad: str) -> dict[str, str] | None:
         try:
             return {"pfad": pfad, "titel": speicher.lesen(pfad).titel}
         except Ablehnung:
             return None
 
-    verwandt = [v for p in dict.fromkeys([*(n.kopf.get("gehoert_zu") or []), *speicher.verweise_auf(n.pfad)]) if (v := titel(str(p)))]
+    verwandt = [v for p in n.kopf.get("gehoert_zu") or [] if (v := ziel(str(p)))]
+    erwaehnt = [{"pfad": x.pfad, "titel": x.titel} for x in speicher.erwaehnt_in(n) if x.pfad not in {v["pfad"] for v in verwandt}]
     return {**_kurz(speicher, n), "inhalt": n.inhalt, "version": n.version, "quelle": str(n.kopf.get("quelle") or ""),
             "erstellt": str(n.kopf.get("erstellt") or ""), "geprueft": str(n.kopf.get("geprueft") or ""),
-            "ablauf": str(n.kopf.get("ablauf") or ""), "schlagworte": n.kopf.get("schlagworte") or [], "verwandt": verwandt,
+            "ablauf": str(n.kopf.get("ablauf") or ""), "schlagworte": n.kopf.get("schlagworte") or [], "verwandt": verwandt, "erwaehnt": erwaehnt, "links": speicher.textlinks(n), "themen": n.kopf.get("themen") or [],
+            "ha_id": str(n.kopf.get("ha_id") or ""),
             "langzeit_grund": str(n.kopf.get("langzeit_grund") or ""), "eigenes": speicher.eigenes(n), "nutzung": speicher.nutzung(n.pfad)}
 
 
@@ -136,6 +138,9 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
         ordner = {"archiv": (ARCHIV,), "eingang": (EINGANG,), "haus": (HAUS,)}.get(wahl, AKTIV)
         notizen = speicher.faellige() if wahl == "faellig" else speicher.alle(*ordner)
         notizen = [n for n in notizen if not d.get("art") or (n.art or "wissen") == d["art"]]
+        if d.get("thema"):
+            wort = falten(str(d["thema"]))
+            notizen = [n for n in speicher.alle(*SUCHBAR) if any(falten(str(s)) == wort for s in n.kopf.get("schlagworte") or []) or wort in n.falte[0]]
         notizen.sort(key=lambda n: str(n.kopf.get("archiviert") or n.kopf.get("stand") or n.geaendert), reverse=True)
         return {"notizen": [_kurz(speicher, n) for n in notizen[:500]]}
 
@@ -145,7 +150,19 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
         return _ganz(speicher, n)
 
     def verlauf(d: dict) -> dict:
+        if d.get("pfad"):
+            n = speicher.lesen(str(d["pfad"]), (*SUCHBAR, ARCHIV, EINGANG))
+            return {"ereignisse": [s for e in speicher.aenderungen(50, n.pfad) if (s := satz(e))]}
         return {"ereignisse": ereignisse(min(int(d.get("anzahl", 100)), 500)), "punkte": speicher.sicherungspunkte()}
+
+    def karte(_: dict) -> dict:
+        """Alle Notizen in Kurzform für die Sternkarte und das Stöbern."""
+        notizen = speicher.alle(*SUCHBAR)[:3000]
+        nummer = {n.pfad: i for i, n in enumerate(notizen)}
+        themen = Counter(str(s) for n in notizen if n.ordner != HAUS and not n.kopf.get("themen") for s in n.kopf.get("schlagworte") or [])
+        return {"notizen": [[n.pfad, n.titel, n.art or "wissen", str(n.kopf.get("ki") or ""), speicher.dauer(n)] for n in notizen],
+                "linien": [[i, nummer[z]] for i, n in enumerate(notizen) if n.ordner != HAUS for z in n.kopf.get("gehoert_zu") or [] if z in nummer][:2000],
+                "themen": [{"name": t, "anzahl": z} for t, z in themen.most_common(60)]}
 
     def unterschied(d: dict) -> dict:
         """Nur die geänderten Textzeilen, ohne die technischen Angaben am Anfang jeder Notiz."""
@@ -169,6 +186,7 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
         stunden = max(1.0, min(float(d.get("stunden", 168)), 24 * 90))
         fremd = [p for p in zugaenge.protokoll(500) if p["ergebnis"] != "ok" and p["zeit"] > time.time() - stunden * 3600]
         titel = {n.pfad: n.titel for n in speicher.alle(*SUCHBAR)}
+        logbuch.tagesstand(speicher.bestand())
         werte = logbuch.auswertung(stunden)
         for reihe in (werte["oft_geoeffnet"], werte["oft_gefunden"]):
             for z in reihe:
@@ -201,7 +219,7 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
         return {"name": zugang.name, "schluessel": wert}
 
     aktionen: dict[str, Callable[[dict], dict]] = {
-        "ueberblick": ueberblick, "suchen": suchen, "liste": liste, "verlauf": verlauf, "unterschied": unterschied, "kis": kis,
+        "ueberblick": ueberblick, "suchen": suchen, "liste": liste, "verlauf": verlauf, "karte": karte, "unterschied": unterschied, "kis": kis,
         "notiz": oeffnen,
         "merken": tun(lambda d: speicher.selbst_merken(str(d["text"]), str(d.get("art") or "wissen"), d.get("ablauf") or None,
                                                        d.get("gehoert_zu") or None)),
@@ -244,11 +262,11 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
 
     async def datei(request: Request) -> Response:
         name = request.path_params.get("name") or "index.html"
-        if name not in ("index.html", "stil.css", "app.js"):
+        if name not in ("index.html", "stil.css", "app.js", "schrift.woff2"):
             return JSONResponse({"fehler": "Das gibt es nicht."}, 404)
         return FileResponse(OBERFLAECHE / name, headers={
             "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; "
                                        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"})
 
     return NurIngress(Starlette(routes=[

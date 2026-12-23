@@ -438,6 +438,51 @@ class Speicher:
                     paare.append((a, b, round(gemeinsam, 2)))
         return sorted(paare, key=lambda p: -p[2])
 
+    # --- Lesen wie in einem Lexikon -----------------------------------------------------------------
+
+    @staticmethod
+    def begriffe(n: Notiz) -> list[str]:
+        """Wörter, unter denen andere Texte diese Notiz meinen: ihr Titel und bei „Name: Zusatz“ der Teil, der sie benennt."""
+        if n.kopf.get("themen"):  # Karte eines Projekts
+            return [str(n.kopf.get("projekt"))]
+        vorne, _, hinten = n.titel.partition(": ")
+        namen = [n.titel, *([hinten, str(n.kopf.get("ha_id") or "")] if n.ordner == HAUS and hinten else [vorne] if hinten else [])]
+        return [b for b in dict.fromkeys(namen) if len(b) >= 4]
+
+    def textlinks(self, n: Notiz) -> list[dict[str, str]]:
+        """Begriffe im Text, die zu einer anderen Notiz oder zu einem Thema führen."""
+        ziele: dict[str, dict[str, str]] = {}
+        for x in self.alle(*SUCHBAR):
+            if x.pfad == n.pfad:
+                continue
+            for i, b in enumerate(self.begriffe(x)):
+                schluessel = b.lower()
+                if schluessel in ziele and ziele[schluessel].get("pfad") != x.pfad and i > 0:
+                    ziele[schluessel] = {"thema": b}  # mehrere Notizen dazu: zur Themenseite
+                else:
+                    ziele.setdefault(schluessel, {"pfad": x.pfad, "teil": str(i)})
+            for s in x.kopf.get("schlagworte") or []:
+                if len(str(s)) >= 5:
+                    ziele.setdefault(str(s).lower(), {"thema": str(s)})
+        if not ziele:
+            return []
+        muster = re.compile(r"(?<![\w.])(?:" + "|".join(re.escape(b) for b in sorted(ziele, key=len, reverse=True)) + r")(?![\w])", re.I)
+        eigene = {b.lower() for b in self.begriffe(n)}
+        links: dict[str, dict[str, str]] = {}
+        for m in muster.finditer(n.inhalt):
+            wort = m.group()
+            if wort.lower() in eigene or wort.lower() in links:
+                continue
+            ziel = dict(ziele[wort.lower()])
+            if ziel.pop("teil", "0") != "0" and sum(falten(wort) in x.falte[0] for x in self.alle(*SUCHBAR) if x.pfad != n.pfad) > 1:
+                ziel = {"thema": wort}
+            links[wort.lower()] = {"text": wort, **ziel}
+        return list(links.values())[:60]
+
+    def erwaehnt_in(self, n: Notiz) -> list[Notiz]:
+        worte = [falten(b) for b in self.begriffe(n)]
+        return [x for x in self.alle(*SUCHBAR) if x.pfad != n.pfad and (n.pfad in (x.kopf.get("gehoert_zu") or []) or any(w in x.falte[2] for w in worte))][:40]
+
     def verweise_auf(self, pfad: str) -> list[str]:
         return [n.pfad for n in self.alle() if pfad in (n.kopf.get("gehoert_zu") or [])]
 
@@ -825,7 +870,7 @@ class Speicher:
             raise Ablehnung("Schreib bitte ein paar Worte mehr.")
         erste, _, rest = text.partition("\n")
         erste = erste.lstrip("#*- ").strip()
-        satz = re.split(r"(?<=[.!?])\s", erste, maxsplit=1)[0]
+        satz = re.split(r"(?<=[.!?])(?<!\d\.)(?<!\b\w\.)(?<!\bca\.)(?<!\bNr\.)(?<!\bbzw\.)\s", erste, maxsplit=1)[0]
         titel = satz.rstrip(".")
         if len(titel) > 80:
             titel = titel[:80].rsplit(" ", 1)[0] + " …"
@@ -898,9 +943,29 @@ class Speicher:
             (self.wurzel / n.pfad).unlink()
             self._festhalten(f"Gelöscht: {n.titel}", "Besitzer")
 
-    def aenderungen(self, anzahl: int = 40) -> list[dict[str, str]]:
-        ausgabe = self._git("log", f"-{anzahl}", "--date=format:%d.%m.%Y %H:%M", "--format=%H%x1f%ad%x1f%an%x1f%s", pruefen=False)
-        return [dict(zip(("id", "zeit", "wer", "was"), z.split("\x1f"), strict=False)) for z in ausgabe.splitlines() if z]
+    def aenderungen(self, anzahl: int = 40, pfad: str | None = None) -> list[dict[str, str]]:
+        """Der Verlauf, neueste zuerst, auf Wunsch nur für eine Notiz, auch über Umzüge hinweg."""
+        ausgabe = self._git("log", f"-{5000 if pfad else anzahl}", "--date=format:%d.%m.%Y %H:%M", "-M", "--name-status",
+                            "--format=%x1e%H%x1f%ad%x1f%an%x1f%s", pruefen=False)
+        ergebnis: list[dict[str, str]] = []
+        for block in ausgabe.split("\x1e")[1:]:
+            erste, *zeilen = [z for z in block.splitlines() if z]
+            e = dict(zip(("id", "zeit", "wer", "was"), erste.split("\x1f"), strict=False))
+            dateien = [z.split("\t") for z in zeilen]
+            if pfad:
+                # „git log --follow“ hält ähnliche neue Notizen für Kopien. Deshalb hier nur echte Umzüge verfolgen.
+                treffer = next((d for d in dateien if d[-1] == pfad), None)
+                if not treffer:
+                    continue
+                e["pfad"] = pfad
+                ergebnis.append(e)
+                if treffer[0] == "A" or len(ergebnis) >= anzahl:
+                    break
+                pfad = treffer[1]
+            else:
+                e["pfad"] = next((d[-1] for d in dateien if d[-1].split("/", 1)[0] in (*SUCHBAR, EINGANG, ARCHIV) and (self.wurzel / d[-1]).is_file()), "")
+                ergebnis.append(e)
+        return ergebnis
 
     def unterschied(self, kennung: str) -> str:
         if not re.fullmatch(r"[0-9a-f]{40}", kennung):

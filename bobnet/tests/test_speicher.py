@@ -314,3 +314,30 @@ def test_kurz_und_langzeit(tmp_path):
     with pytest.raises(Ablehnung, match="langzeit_grund"):
         sp.umordnen(oft.pfad, sp.lesen(oft.pfad).version, "Claude", dauer="lang")
     sp.schliessen()
+
+
+def test_lesen_wie_im_lexikon(sp):
+    w, _ = merken(sp, schlagworte=["Heizung"])
+    f, _ = merken(sp, titel="Fritzbox: Standort Flur", inhalt="Die Fritzbox steht im Flur.")
+    k, _ = merken(sp, titel="Katzenklappe: Akku tauschen", inhalt="Zwei Schrauben lösen, Akku wechseln.")
+    e, _ = merken(sp, titel="Heizkeller, was wo ist", inhalt="Links hängt die Fritzbox? Nein. Siehe Wärmepumpe steht im Keller, die Heizung und die Katzenklappe.")
+    links = {x["text"]: x for x in sp.textlinks(e)}
+    assert links["Fritzbox"]["pfad"] == f.pfad and links["Wärmepumpe steht im Keller"]["pfad"] == w.pfad
+    assert links["Heizung"]["thema"] == "heizung" and links["Katzenklappe"]["pfad"] == k.pfad
+    assert [n.pfad for n in sp.erwaehnt_in(f)] == [e.pfad]
+    merken(sp, titel="Katzenklappe: Fehler im Winter", inhalt="Sie friert fest.")
+    assert {x["text"]: x for x in sp.textlinks(e)}["Katzenklappe"] == {"text": "Katzenklappe", "thema": "Katzenklappe"}
+    n = sp.ergaenzen(k.pfad, k.version, "Akku hält drei Monate.", "Eigene Messung", "ChatGPT")
+    sp.umordnen(n.pfad, n.version, "Claude", titel="Katzenklappe: Akku wechseln")
+    verlauf = sp.aenderungen(10, "03-Wissen/katzenklappe-akku-wechseln.md")
+    assert [v["wer"] for v in verlauf] == ["Claude", "ChatGPT", "Claude"]
+    assert sp.aenderungen(1)[0]["pfad"] == "03-Wissen/katzenklappe-akku-wechseln.md"
+
+
+@pytest.mark.parametrize(("text", "titel"), [
+    ("Der Baum wird am 5. Januar abgeholt. Bitte früh aufstehen.", "Der Baum wird am 5. Januar abgeholt"),
+    ("Pflanzen gießen, z. B. die Palme. Aber wenig.", "Pflanzen gießen, z. B. die Palme"),
+    ("Hauswart hat Nr. 12 im Telefonbuch", "Hauswart hat Nr. 12 im Telefonbuch"),
+])
+def test_titel_aus_eigenem_text(sp, text, titel):
+    assert sp.selbst_merken(text).titel == titel
