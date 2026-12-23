@@ -34,6 +34,7 @@ ROH = {
     "get_states": [
         {"entity_id": "light.flur", "state": "on", "attributes": {"friendly_name": "Licht Flur", "brightness": 77}},
         {"entity_id": "automation.flur_an", "state": "on", "attributes": {"friendly_name": "Flur an bei Bewegung"}},
+        {"entity_id": "automation.alt", "state": "off", "attributes": {"friendly_name": "Altes Flurlicht"}},
         {"entity_id": "script.gute_nacht", "state": "off", "attributes": {"friendly_name": "Gute Nacht"}},
         {"entity_id": "input_boolean.urlaub", "state": "on", "attributes": {"friendly_name": "Urlaub"}},
         {"entity_id": "device_tracker.handy", "state": "home", "attributes": {"friendly_name": "Handy", "latitude": 52.123, "longitude": 9.456}},
@@ -115,6 +116,8 @@ def test_lesen_und_uebernehmen(ha, tmp_path):
     assert "**Flurlicht** (Shelly Plus 1; über Shelly): Licht `light.flur`" in je_id["raum:flur"]["inhalt"]
     a = je_id["automation.flur_an"]
     assert "Schaltet das Flurlicht abends ein" in a["kurz"] and "raum:flur" in a["gehoert_zu"] and "Webhook" in a["inhalt"]
+    alt = je_id["automation.alt"]
+    assert "(ausgeschaltet)" in alt["kurz"] and "läuft zurzeit nicht" in alt["inhalt"] and "usgeschaltet" not in a["kurz"] + a["inhalt"]
     assert "notify.handy" in a["inhalt"] and "Wandtablet" in je_id["dashboards"]["inhalt"] and "Samba NAS" in je_id["apps"]["inhalt"]
     assert "Raum Flur" in je_id["script.gute_nacht"]["inhalt"]
 

@@ -204,7 +204,7 @@ async def laufen() -> None:
 
 if __name__ == "__main__":
     logging.basicConfig(level=os.environ.get("KI_LOG", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s", datefmt="%H:%M:%S")
-    for laut in ("httpx", "mcp", "fastmcp", "markdown_vault_mcp", "watchfiles", "huggingface_hub"):
+    for laut in ("httpx", "httpx2", "mcp", "fastmcp", "markdown_vault_mcp", "watchfiles", "huggingface_hub"):
         logging.getLogger(laut).setLevel(logging.WARNING)
     Path("/tmp").mkdir(exist_ok=True)
     asyncio.run(laufen())

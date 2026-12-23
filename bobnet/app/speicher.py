@@ -416,6 +416,8 @@ class Speicher:
                 rang[p] = rang.get(p, 0) + 1 / (10 + platz)
         for p in rang:
             rang[p] += 0.1 * anteil[p] / max(1, len(worte))
+            if notizen[p].ordner == HAUS and "(ausgeschaltet)" in str(notizen[p].kopf.get("kurz")):
+                rang[p] *= 0.8  # was gerade läuft, ist meistens gemeint
         ergebnis = []
         for p in sorted(rang, key=lambda p: -rang[p])[:anzahl]:
             auszug = " … ".join(a.content.strip() for a in gefunden[p].sections) if p in gefunden else _ausschnitt(notizen[p].inhalt, worte)

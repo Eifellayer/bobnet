@@ -63,6 +63,7 @@ class Haus:
         self.geraete = {g["id"]: g for g in roh.get("geraete", []) if not g.get("disabled_by")}
         self.eintraege = [e for e in roh.get("eintraege", []) if not e.get("disabled_by")]
         self.je_kennung = {e["entity_id"]: e for e in self.eintraege} | {e["id"]: e for e in self.eintraege if e.get("id")}
+        self.aus = {z["entity_id"] for z in roh.get("zustaende", []) if z.get("ausgeschaltet")}
         self.namen = {z["entity_id"]: sauber(z.get("attributes", {}).get("friendly_name") or "", 80) for z in roh.get("zustaende", [])}
         self.dienste = {m["domain"]: sauber(m.get("name"), 50) for m in roh.get("manifeste", [])}
         self.notizen: list[dict[str, Any]] = []
@@ -305,6 +306,8 @@ class Haus:
         name = self.namen.get(kennung) or sauber(config.get("alias"), 90) or kennung
         zweck = sauber(config.get("description"), 600)
         zeilen = [f"Zweck: {zweck or 'in Home Assistant nicht beschrieben'}", ""]
+        if kennung in self.aus:
+            zeilen = ["**Ausgeschaltet:** Diese Automation läuft zurzeit nicht.", "", *zeilen]
         vorlage = config.get("use_blueprint")
         ausloeser = [self.ausloeser(t) for t in self._liste(config.get("triggers") or config.get("trigger"))]
         bedingungen = [self.bedingung(b) for b in self._liste(config.get("conditions") or config.get("condition"))]
@@ -319,7 +322,7 @@ class Haus:
         text = "\n".join(zeilen)
         if len(text) > NOTIZLAENGE:
             zeilen = [text[:NOTIZLAENGE].rsplit("\n", 1)[0], "", "(gekürzt, vollständig in Home Assistant)"]
-        kurz = f"{wort} „{name}“: " + (zweck.split(". ")[0].rstrip(".") + "." if zweck and not zweck.startswith("(entfernt")
+        kurz = f"{wort} „{name}“{' (ausgeschaltet)' if kennung in self.aus else ''}: " + (zweck.split(". ")[0].rstrip(".") + "." if zweck and not zweck.startswith("(entfernt")
                                         else f"startet bei {ausloeser[0]}." if ausloeser else "ohne Beschreibung.")
         self._ablegen(kennung, f"{wort}: {name}", re.sub(r" \(`[^`]*`\)", "", kurz), ["\n".join(zeilen)], [wort], self._raeume_von(text))
 
@@ -352,7 +355,7 @@ class Haus:
                 je_art[d].append(kennung)
         for d, kennungen in je_art.items():
             wort = "Szenen" if d == "scene" else f"Helfer: {HELFER[d]}"
-            self._ablegen(f"liste:{d}", f"{wort} in Home Assistant", f"{len(kennungen)} Einträge der Art {wort}, mit Name und Kennung.",
+            self._ablegen(f"liste:{d}", f"{wort} in Home Assistant", f"{len(kennungen)} {'Eintrag' if len(kennungen) == 1 else 'Einträge'} der Art {wort}, mit Name und Kennung.",
                           [f"- {self._ding(k)}" for k in sorted(kennungen)], ["helfer" if d != "scene" else "szenen"], ["haus"])
 
     def alles(self) -> list[dict[str, Any]]:
@@ -414,8 +417,9 @@ async def holen(adresse: str, token: str) -> dict[str, Any]:
         roh: dict[str, Any] = {
             "etagen": await l.versuchen("config/floor_registry/list", []), "raeume": await l.fragen("config/area_registry/list"),
             "geraete": await l.fragen("config/device_registry/list"), "eintraege": await l.fragen("config/entity_registry/list"),
-            # Vom Zustand wird nur der Name behalten, vom Dienst nur die Art: Titel enthalten oft E-Mail-Adressen.
-            "zustaende": [{"entity_id": z["entity_id"], "attributes": {"friendly_name": z.get("attributes", {}).get("friendly_name")}} for z in zustaende],
+            # Vom Zustand bleibt nur der Name und ob eine Automation ausgeschaltet ist, vom Dienst nur die Art: Titel enthalten oft E-Mail-Adressen.
+            "zustaende": [{"entity_id": z["entity_id"], "attributes": {"friendly_name": z.get("attributes", {}).get("friendly_name")},
+                           "ausgeschaltet": z["entity_id"].startswith("automation.") and z.get("state") == "off"} for z in zustaende],
             "integrationen": [{"domain": c["domain"], "disabled_by": c.get("disabled_by")} for c in integrationen],
         }
         domaenen = sorted({c["domain"] for c in integrationen} | {e.get("platform") or "" for e in roh["eintraege"]} - {""})
