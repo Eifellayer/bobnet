@@ -19,4 +19,4 @@ Wie es weitergeht, steht in der [Anleitung](bobnet/DOCS.md).
 
 ## Lizenz
 
-MIT. Die Schrift Atkinson Hyperlegible Next steht unter der SIL Open Font License, siehe `bobnet/app/oberflaeche/schrift-lizenz.txt`.
+MIT. Alle verwendeten Bausteine stehen in [LIZENZEN.md](LIZENZEN.md). Die Schrift Atkinson Hyperlegible Next steht unter der SIL Open Font License, siehe `bobnet/app/oberflaeche/schrift-lizenz.txt`.

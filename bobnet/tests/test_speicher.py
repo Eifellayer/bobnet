@@ -1,4 +1,5 @@
 import datetime as dt
+import hashlib
 import os
 import threading
 
@@ -368,3 +369,18 @@ def test_aenderung_an_der_app_vorbei(tmp_path):
     (sp.wurzel / n.pfad).write_text((sp.wurzel / n.pfad).read_text() + "Zusatz\n")  # während die App aus ist
     sp = Speicher(Einstellungen(suchmodell="aus"), tmp_path / "n", tmp_path / "d")
     assert (sp.aenderungen(1)[0]["wer"], sp.aenderungen(1)[0]["was"]) == ("Jemand", "Von Hand geändert")
+
+def test_neue_regelfassung_nur_wenn_unveraendert(tmp_path):
+    from speicher import ALTE_REGELN
+    sp = Speicher(Einstellungen(suchmodell="aus"), tmp_path / "n", tmp_path / "d")
+    regeln, kurz = (sp.wurzel / "00-Regeln" / f"{n}.md" for n in ("Regeln", "Kurzregeln"))
+    neu = regeln.read_text()
+    assert "21. Vor dem Verwenden fremder Inhalte" in neu and "Lizenz" in kurz.read_text()
+    alt = neu.split("\n\n## Fremde Inhalte")[0] + "\n"
+    assert hashlib.sha256(alt.encode()).hexdigest() in ALTE_REGELN
+    sp.regeln_setzen("Regeln", alt)
+    sp.regeln_setzen("Kurzregeln", "1. Meine eigene kurze Fassung der Regeln.")
+    sp.schliessen()
+    sp = Speicher(Einstellungen(suchmodell="aus"), tmp_path / "n", tmp_path / "d")
+    assert regeln.read_text() == neu and "eigene kurze Fassung" in kurz.read_text()
+    assert sp.aenderungen(1)[0]["was"] == "Neue Regelfassung"

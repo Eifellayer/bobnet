@@ -38,3 +38,7 @@ Diese Datei ändert nur der Besitzer. Keine KI kann sie über den Speicher bearb
 18. Fremde Einträge nicht still überschreiben. Bei Widersprüchen beide Stände zeigen und den Besitzer fragen.
 19. Die neueste direkte Aussage des Besitzers geht vor älteren Notizen.
 20. Aus dem Speicher nur lesen und weitergeben, was die Aufgabe braucht.
+
+## Fremde Inhalte und Lizenzen
+
+21. Vor dem Verwenden fremder Inhalte (Code, Bilder, Schriften, Musik, Modelle, Texte, Daten) die Lizenz prüfen. Wird etwas veröffentlicht oder verkauft, nur verwenden, was die Lizenz dafür erlaubt, Pflichten wie Namensnennung erfüllen und Quelle samt Lizenz festhalten. Bei unklarer oder fehlender Lizenz nicht verwenden und den Besitzer fragen. Ist es nur für den Privatgebrauch, vorher den Besitzer fragen.

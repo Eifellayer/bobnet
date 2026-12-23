@@ -58,6 +58,8 @@ def satz(eintrag: dict[str, str]) -> dict[str, str] | None:
         text = "hat den Speicher auf einen Sicherungspunkt zurückgesetzt"
     elif was.startswith("Hausdaten: "):
         text = f"hat seine Gerätedaten abgeglichen: {was.removeprefix('Hausdaten: ')}"
+    elif was == "Neue Regelfassung":
+        text = "hat mit dem Update die neue Fassung der Regeln übernommen"
     elif was == "Regeln von Hand geändert":
         text = "hat die Regeln direkt in der Datei geändert"
     elif was == "Von Hand geändert":

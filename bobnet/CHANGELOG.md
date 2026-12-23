@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.1.4
+
+- Neue Regel 21: KIs prüfen Lizenzen, bevor sie fremde Inhalte verwenden, und fragen im Zweifel nach. Hast du die Regeln selbst geändert, bleibt deine Fassung unberührt.
+- Übersicht der verwendeten Bausteine und ihrer Lizenzen in `LIZENZEN.md`.
+
 ## 0.1.3
 
 - Programme und KIs mit Zugriff auf Home Assistant können auf deiner Seite nur noch nachsehen. Schreiben, Codes und Rechte gehen dort nur im Browser.

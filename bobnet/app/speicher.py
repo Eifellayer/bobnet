@@ -60,6 +60,11 @@ _STOPP = set("der die das den dem des ein eine einer eines einem einen und oder 
 
 
 ABSCHNITT_WORTE = 110
+# Prüfsummen älterer Regelfassungen. Nur wer daran nichts geändert hat, bekommt mit einem Update die neue Fassung.
+ALTE_REGELN = {
+    "19a11aaad84f04678470a42ed56e0f3dc4e71e784fca723cdd66b3761d581505",
+    "b5de3ad3b3d4b6f7a1cba7e6537e266ff158f7355721ded159e067bb46f955b4",
+}
 
 
 class Ablehnung(ValueError):
@@ -212,6 +217,8 @@ class Speicher:
             self._von_hand()  # was geändert wurde, während die App aus war
         self._anlegen()
         self._git_vorbereiten()
+        if self._git("log", "-1", "--format=%h", "--", REGELN, pruefen=False).strip():
+            self._festhalten("Neue Regelfassung", None, REGELN)
         self._festhalten("Start: Stand gesichert", None)
         self._vault = self._vault_bauen(None)
         self._vault.index.build_index()
@@ -225,7 +232,7 @@ class Speicher:
         for name, ziel in (("START.md", "START.md"), ("Regeln.md", f"{REGELN}/Regeln.md"),
                            ("Kurzregeln.md", f"{REGELN}/Kurzregeln.md")):
             datei = self.wurzel / ziel
-            if not datei.exists():
+            if not datei.exists() or hashlib.sha256(datei.read_bytes()).hexdigest() in ALTE_REGELN:
                 text = (vorlagen / name).read_text("utf-8")
                 datei.write_text(text.replace("{BESITZER}", self.einst.besitzer or "der Besitzer"), "utf-8")
 
