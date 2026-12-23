@@ -1,0 +1,286 @@
+"""Startet den echten Dienst und spricht mit ihm wie Claude, ChatGPT, der Besitzer und ein Fremder."""
+import asyncio
+import base64
+import hashlib
+import json
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+import pytest
+from fastmcp import Client
+from fastmcp.exceptions import ToolError
+
+from werkzeuge import KURZANLEITUNG
+
+APP = Path(__file__).resolve().parents[1] / "app"
+
+
+def frei():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture(scope="module")
+def dienst(tmp_path_factory):
+    wurzel = tmp_path_factory.mktemp("dienst")
+    pm, ps = frei(), frei()
+    for o in ("data", "config", "lauf/app", "lauf/haus"):
+        (wurzel / o).mkdir(parents=True)
+    (wurzel / "data" / "options.json").write_text(json.dumps({
+        "suchmodell": "aus", "oeffentliche_adresse": f"http://127.0.0.1:{pm}", "haus_uebernehmen": True, "besitzer": ""}))
+    env = {**{k: v for k, v in os.environ.items() if k in ("PATH", "LANG")}, "KI_DATEN": str(wurzel / "data"), "KI_KONFIG": str(wurzel / "config"),
+           "KI_LAUF": str(wurzel / "lauf"), "KI_PORT_MCP": str(pm), "KI_PORT_SEITE": str(ps), "KI_INGRESS_VON": "127.0.0.1"}
+    protokoll = (wurzel / "aus.log").open("w")
+    p = subprocess.Popen([sys.executable, str(APP / "main.py")], env=env, stdout=protokoll, stderr=subprocess.STDOUT)
+    basis = f"http://127.0.0.1:{pm}"
+    for _ in range(150):
+        try:
+            if httpx.get(f"{basis}/gesund", trust_env=False).status_code == 200:
+                break
+        except httpx.HTTPError:
+            time.sleep(0.2)
+    else:
+        p.kill()
+        raise RuntimeError((wurzel / "aus.log").read_text())
+
+    def seite(aktion, **daten):
+        r = httpx.post(f"http://127.0.0.1:{ps}/api/{aktion}", json=daten, headers={"x-bobnet": "1"}, trust_env=False, timeout=30)
+        return r.status_code, r.json()
+
+    yield type("D", (), {"mcp": f"{basis}/mcp", "basis": basis, "seite": staticmethod(seite), "ps": ps, "wurzel": wurzel, "log": wurzel / "aus.log"})
+    p.terminate()
+    assert p.wait(20) in (0, -15), (wurzel / "aus.log").read_text()
+
+
+def rufen(d, token, *aufrufe):
+    async def los():
+        aus = []
+        async with Client(d.mcp, auth=token) as c:
+            aus.append(sorted(t.name for t in await c.list_tools()))
+            for name, werte in aufrufe:
+                try:
+                    aus.append((await c.call_tool(name, werte)).structured_content)
+                except ToolError as f:
+                    aus.append(f"FEHLER {f}")
+        return aus
+    return asyncio.run(los())
+
+
+NOTIZ = {"titel": "Wärmepumpe steht im Keller", "kurz": "Die Wärmepumpe steht im Keller links.", "inhalt": "Sie steht links neben der Treppe.",
+         "art": "geraet", "quelle": "Gespräch am 23.12.2026", "projekt": "Haushalt", "sicherheit": "aussage"}
+
+
+def test_ohne_anmeldung_kommt_niemand_hinein(dienst):
+    frage = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    kopf = {"accept": "application/json, text/event-stream"}
+    r = httpx.post(dienst.mcp, json=frage, headers=kopf, trust_env=False)
+    assert r.status_code == 401 and "resource_metadata=" in r.headers["www-authenticate"]
+    for token in ("kig_falsch", "x" * 5000, "' OR 1=1 --"):
+        r = httpx.post(dienst.mcp, json=frage, headers={**kopf, "authorization": f"Bearer {token}"}, trust_env=False)
+        assert r.status_code == 401 and "Wärmepumpe" not in r.text
+    for pfad in ("/", "/api/ueberblick", "/notizen", "/../config/notizen/START.md"):
+        assert httpx.get(dienst.basis + pfad, trust_env=False).status_code in (401, 404, 405)
+    protokoll = dienst.seite("kis")[1]["protokoll"]
+    assert any("abgewiesen" in p["ergebnis"] for p in protokoll)
+    assert httpx.post(dienst.mcp, content=b"x" * 500_000, headers=kopf, trust_env=False).status_code == 413
+
+
+def test_rechte_je_ki(dienst):
+    lesen = dienst.seite("schluessel", name="Nur Leser", rolle="lesen")[1]["schluessel"]
+    korb = dienst.seite("schluessel", name="Schwache KI", rolle="eingang")[1]["schluessel"]
+    voll = dienst.seite("schluessel", name="Gute KI", rolle="schreiben")[1]["schluessel"]
+    werkzeuge, start, ergebnis = rufen(dienst, lesen, ("start", {}), ("merken", NOTIZ))
+    assert werkzeuge == ["lesen", "start", "suchen"] and "Regeln" in start["regeln"] and "kein Recht" in ergebnis
+    werkzeuge, ergebnis, suche = rufen(dienst, korb, ("merken", {**NOTIZ, "titel": "Aus dem Eingangskorb"}), ("suchen", {"frage": "Eingangskorb"}))
+    assert "merken" in werkzeuge and "aendern" not in werkzeuge and "Eingang" in ergebnis["ergebnis"] and suche["treffer"] == []
+    werkzeuge, neu, treffer, leer, geheim = rufen(
+        dienst, voll, ("merken", NOTIZ), ("suchen", {"frage": "Wo steht die Wärmepumpe?", "projekt": "Test"}),
+        ("suchen", {"frage": "Motorradreifen"}), ("merken", {**NOTIZ, "titel": "Zugang zum Router", "inhalt": "Passwort: Sommer2026!"}))
+    assert len(werkzeuge) == 7 and neu["dauer"] == "kurz" and treffer["treffer"][0]["passt"] == "ja" and leer["treffer"] == []
+    assert "Passwort" in geheim and "Sommer2026" not in geheim
+    # fehlende Pflichtangabe wird verständlich abgelehnt
+    assert "quelle" in rufen(dienst, voll, ("merken", {k: v for k, v in NOTIZ.items() if k != "quelle"}))[1]
+
+    # Sperren wirkt sofort
+    kis = {k["name"]: k["id"] for k in dienst.seite("kis")[1]["kis"]}
+    dienst.seite("ki_sperren", id=kis["Gute KI"], gesperrt=True)
+    with pytest.raises(Exception):
+        rufen(dienst, voll, ("start", {}))
+    dienst.seite("ki_sperren", id=kis["Gute KI"], gesperrt=False)
+    assert rufen(dienst, voll, ("lesen", {"pfad": neu["pfad"]}))[1]["inhalt"].startswith("Sie steht links")
+
+
+def test_debuglog(dienst):
+    _, s = dienst.seite("statistik", stunden=24)
+    assert s["suche"]["anzahl"] >= 3 and any(x["frage"] == "Motorradreifen" for x in s["suchen_ohne_treffer"])
+    assert s["je_ki"]["Gute KI"]["aufrufe"] >= 4 and s["je_projekt"]["Haushalt"]["geschrieben"] >= 1 and s["fremde"] >= 4
+    assert any("Passwort" in a["grund"] for a in s["ablehnungen"]) and s["fehler"] == []
+    assert "Sommer2026" not in json.dumps(s) and "links neben der Treppe" not in json.dumps(s)
+    assert s["taeglich"][-1]["bytes_notizen"] > 0
+    voll = dienst.seite("schluessel", name="Prüfer", rolle="schreiben")[1]["schluessel"]
+    assert rufen(dienst, voll, ("verwalten", {"aktion": "auswertung", "angaben": {"tage": 1}}))[1]["suche"]["anzahl"] >= 3
+    assert s["tokens_geschaetzt"]["an_die_kis"] > 300 and s["je_ki"]["Gute KI"]["tokens_geschaetzt"] > 0
+
+
+def anmelden(d, rueckweg, code, name="Claude"):
+    """Der ganze Weg, den Claude im Web geht."""
+    with httpx.Client(trust_env=False, follow_redirects=False) as c:
+        ort = c.post(d.mcp, json={}).headers["www-authenticate"].split('resource_metadata="')[1].split('"')[0]
+        quelle = c.get(ort).json()
+        server = c.get(f"{quelle['authorization_servers'][0].rstrip('/')}/.well-known/oauth-authorization-server").json()
+        assert "S256" in server["code_challenge_methods_supported"]
+        r = c.post(server["registration_endpoint"], json={"client_name": name, "redirect_uris": [rueckweg], "token_endpoint_auth_method": "none",
+                                                          "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"]})
+        if r.status_code != 201:
+            return r, None, None
+        client = r.json()
+        pruef = secrets.token_urlsafe(48)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(pruef.encode()).digest()).rstrip(b"=").decode()
+        r = c.get(server["authorization_endpoint"], params={"response_type": "code", "client_id": client["client_id"], "redirect_uri": rueckweg, "state": "abc",
+                                                            "code_challenge": challenge, "code_challenge_method": "S256", "resource": quelle["resource"]})
+        assert r.status_code == 302, r.text
+        seite = r.headers["location"]
+        assert name in c.get(seite).text
+        kennung = parse_qs(urlparse(seite).query)["v"][0]
+        r = c.post(f"{d.basis}/koppeln", data={"v": kennung, "code": code})
+        if r.status_code != 302:
+            return r, None, None
+        antwort = parse_qs(urlparse(r.headers["location"]).query)
+        assert r.headers["location"].startswith(rueckweg) and antwort["state"] == ["abc"]
+        daten = {"grant_type": "authorization_code", "code": antwort["code"][0], "redirect_uri": rueckweg, "client_id": client["client_id"], "code_verifier": pruef}
+        falsch = c.post(server["token_endpoint"], data={**daten, "code_verifier": "falsch" * 10})
+        assert falsch.status_code in (400, 401)
+        token = c.post(server["token_endpoint"], data=daten)
+        assert token.status_code == 200, token.text
+        nochmal = c.post(server["token_endpoint"], data=daten)
+        assert nochmal.status_code in (400, 401)
+        return token, client, server
+
+
+def test_anmeldung_mit_kopplungscode(dienst):
+    claude = "https://claude.ai/api/mcp/auth_callback"
+    r, *_ = anmelden(dienst, "https://meta.ai/callback", "egal", "Claude")
+    assert r.status_code == 400  # fremder Dienst, auch wenn er sich „Claude“ nennt
+    r, *_ = anmelden(dienst, claude, "AAAA-AAAA")
+    assert r.status_code == 400 and "stimmt nicht" in r.text  # ohne Code aus Home Assistant geht nichts
+    code = dienst.seite("code", rolle="schreiben")[1]["code"]
+    token, client, server = anmelden(dienst, claude, code.lower())
+    t = token.json()
+    assert "merken" in rufen(dienst, t["access_token"])[0]
+    r, *_ = anmelden(dienst, claude, code)
+    assert r.status_code == 400  # jeder Code gilt nur einmal
+    neu = httpx.post(server["token_endpoint"], data={"grant_type": "refresh_token", "refresh_token": t["refresh_token"], "client_id": client["client_id"]}, trust_env=False).json()
+    assert "merken" in rufen(dienst, neu["access_token"])[0]
+    ki = next(k for k in dienst.seite("kis")[1]["kis"] if k["art"] == "oauth")
+    assert ki["name"] == "Claude"
+    dienst.seite("ki_entfernen", id=ki["id"])
+    with pytest.raises(Exception):
+        rufen(dienst, neu["access_token"])
+    r = httpx.post(server["token_endpoint"], data={"grant_type": "refresh_token", "refresh_token": neu["refresh_token"], "client_id": client["client_id"]}, trust_env=False)
+    assert r.status_code >= 400
+    fremde = [p["wer"] for p in dienst.seite("kis")[1]["protokoll"]]
+    assert "Fremder Dienst (meta.ai)" in fremde
+
+
+def test_seite_des_besitzers(dienst):
+    url = f"http://127.0.0.1:{dienst.ps}/api/"
+    assert httpx.post(url + "ueberblick", json={}, trust_env=False).status_code == 403  # fremde Webseite ohne eigenen Kopf
+    code, n = dienst.seite("merken", text="Ich mag Kaffee ohne Zucker.", art="vorliebe")
+    assert code == 200 and n["dauer"] == "lang"
+    code, n = dienst.seite("aendern", pfad=n["pfad"], version=n["version"], inhalt="Ich mag Tee.", titel="Getränke")
+    assert code == 200 and n["titel"] == "Getränke"
+    _, u = dienst.seite("ueberblick")
+    assert u["ereignisse"][0]["satz"].startswith("Du hast") and len(u["eingang"]) == 1
+    code, _ = dienst.seite("uebernehmen", pfad=u["eingang"][0]["pfad"])
+    assert code == 200 and dienst.seite("suchen", frage="Eingangskorb")[1]["notizen"]
+    code, f = dienst.seite("notiz", pfad="../../data/options.json")
+    assert code == 400 and "fehler" in f
+    _, p = dienst.seite("punkt", name="Vor dem Test")
+    dienst.seite("merken", text="Das soll wieder verschwinden.")
+    assert dienst.seite("zuruecksetzen", id=p["pfad"])[0] == 200 and dienst.seite("suchen", frage="verschwinden")[1]["notizen"] == []
+
+
+def test_hausdaten_kommen_an(dienst):
+    datei = dienst.wurzel / "lauf" / "haus" / "haus.json"
+    datei.write_text(json.dumps({"zeit": time.time(), "eintraege": [
+        {"id": "raum:flur", "titel": "Raum: Flur", "kurz": "Flur: 1 Gerät.", "inhalt": "- **Flurlicht**: Licht `light.flur`", "schlagworte": ["raum"], "gehoert_zu": []}]}))
+    for _ in range(40):
+        if dienst.seite("ueberblick")[1]["haus"]["zustand"] == "ok":
+            break
+        time.sleep(0.25)
+    assert dienst.seite("suchen", frage="Flurlicht")[1]["notizen"][0]["titel"] == "Raum: Flur"
+    assert dienst.seite("haus_jetzt")[0] == 200 and (dienst.wurzel / "lauf" / "app" / "haus-bitte").exists()
+
+
+def test_zehn_projekte_gleichzeitig(dienst):
+    """Der geplante Testbetrieb im Kleinen: zehn Projekte schreiben gleichzeitig über eine Verbindung."""
+    schluessel = dienst.seite("schluessel", name="Alle Projekte", rolle="schreiben")[1]["schluessel"]
+
+    async def projekt(nr):
+        async with Client(dienst.mcp, auth=schluessel) as c:
+            await c.call_tool("start", {"projekt": f"P{nr}"})
+            await c.call_tool("projekt_melden", {"projekt": f"P{nr}", "themen": [f"Thema{nr}"], "gerade": "Testlauf"})
+            for i in range(6):
+                await c.call_tool("merken", {**NOTIZ, "titel": f"{'abcdefghij'[nr] * 9} {i} Eintrag {nr * 1000 + i * 37}", "projekt": f"P{nr}", "trotzdem_neu": True})
+                await c.call_tool("suchen", {"frage": f"Eintrag {nr * 1000 + i * 37}", "projekt": f"P{nr}"})
+
+    async def alle():
+        await asyncio.gather(*(projekt(n) for n in range(10)))
+    anfang = time.time()
+    asyncio.run(alle())
+    print("Dauer", round(time.time() - anfang, 1))
+    start = rufen(dienst, schluessel, ("start", {}), ("verwalten", {"aktion": "liste", "angaben": {"projekt": "P7"}}))
+    assert set(start[1]["zustaendig"]) >= {f"P{n}" for n in range(10)} and start[2]["anzahl"] == 7
+    s = dienst.seite("statistik", stunden=1)[1]
+    assert s["fehler"] == [] and s["je_projekt"]["P3"]["geschrieben"] == 7
+    print(json.dumps(s["je_werkzeug"]))
+    assert "Traceback" not in dienst.log.read_text(), dienst.log.read_text()[-3000:]
+
+
+def test_sparsam_mit_nutzungsvolumen(dienst):
+    """Die zugesagten Grenzen gelten im Server: kurzer Einstieg, höchstens fünf kurze Treffer, lange Notizen in Stücken."""
+    schluessel = dienst.seite("schluessel", name="Sparfuchs", rolle="schreiben")[1]["schluessel"]
+    lang = "Die Solaranlage liefert Strom. " * 250
+    aufrufe = [("merken", {**NOTIZ, "titel": f"Solaranlage Teil {i} {'abcdefgh'[i] * 12}", "kurz": "Alles zur Solaranlage auf dem Dach.", "inhalt": lang, "trotzdem_neu": True})
+               for i in range(8)]
+    pfad = rufen(dienst, schluessel, *aufrufe)[1]["pfad"]
+    for i in range(12):
+        rufen(dienst, schluessel, ("projekt_melden", {"projekt": f"Langes Projekt {i}", "themen": ["Thema mit einem recht langen Namen"] + [f"Thema {k} ausführlich" for k in range(14)], "gerade": "x " * 290}))
+    _, start, suche, a, b = rufen(dienst, schluessel, ("start", {}), ("suchen", {"frage": "Solaranlage"}), ("lesen", {"pfad": pfad}), ("lesen", {"pfad": pfad, "ab": 4000}))
+    assert len(json.dumps(start, ensure_ascii=False)) < 5000 and "Lies den Blog" in start["regeln"]
+    assert len(suche["treffer"]) == 5 and len(json.dumps(suche, ensure_ascii=False)) < 4000
+    assert len(a["inhalt"]) == 4000 and a["weiter_ab"] == 4000 and a["inhalt"] + b["inhalt"] == lang.strip() + "\n"
+
+    async def werkzeuge():
+        async with Client(dienst.mcp, auth=schluessel) as c:
+            return await c.list_tools()
+    liste = asyncio.run(werkzeuge())
+    anleitung = KURZANLEITUNG + (APP / "vorlagen" / "Kurzregeln.md").read_text()
+    menge = sum(len(t.model_dump_json(exclude_none=True)) for t in liste)
+    print("Werkzeuge", menge, "Anleitung", len(anleitung), "Einstieg", len(json.dumps(start, ensure_ascii=False)))
+    assert menge < 7500 and len(anleitung) < 2000
+
+
+def test_verwalten(dienst):
+    s = dienst.seite("schluessel", name="Aufräumer", rolle="schreiben")[1]["schluessel"]
+    _, a, b = rufen(dienst, s, ("merken", {**NOTIZ, "titel": "Router steht im Flur", "kurz": "Der Router Fritzbox 7590 steht im Flur auf dem Schrank."}),
+                    ("merken", {**NOTIZ, "titel": "Fritzbox 7590: Standort", "kurz": "Fritzbox 7590 steht im Flur, oben auf dem Schrank."}))
+    _, d, u, f, falsch = rufen(
+        dienst, s, ("verwalten", {"aktion": "dubletten", "angaben": {"seite": 1}}),
+        ("verwalten", {"aktion": "umordnen", "pfad": a["pfad"], "version": a["version"], "angaben": {"schlagworte": ["netzwerk"], "gehoert_zu": [b["pfad"]]}}),
+        ("verwalten", {"aktion": "umordnen", "pfad": a["pfad"], "version": a["version"], "angaben": {"unsinn": 1}}),
+        ("verwalten", {"aktion": "archivieren", "pfad": a["pfad"], "version": "alt", "angaben": {"grund": "doppelt vorhanden"}}))
+    seiten = [d] + rufen(dienst, s, *(("verwalten", {"aktion": "dubletten", "angaben": {"seite": i}}) for i in range(2, d["seiten"] + 1)))[1:]
+    assert any({p["pfad"] for p in paar} == {a["pfad"], b["pfad"]} for x in seiten for paar in x["paare"])
+    assert u["ergebnis"] == "erledigt" and "unsinn" in f and "inzwischen geändert" in falsch
+    neu = rufen(dienst, s, ("merken", {**NOTIZ, "titel": "Fritzbox 7590 im Flur", "kurz": "Fritzbox 7590 auf dem Schrank im Flur.", "ersetzt": [a["pfad"], b["pfad"]]}),
+                ("aendern", {"pfad": "03-Wissen/fritzbox-7590-im-flur.md", "version": "x", "modus": "ergaenzen", "text": "Neu", "quelle": "Gespräch"}))
+    assert neu[1]["ergebnis"] == "gespeichert" and "inzwischen geändert" in neu[2]

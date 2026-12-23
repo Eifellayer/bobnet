@@ -1,0 +1,8 @@
+markdown-vault-mcp[embeddings]==8.0.0
+fastmcp==4.2.11
+mcp==2.4.1
+starlette==1.11.2
+uvicorn==0.58.0
+fastembed==0.10.0
+python-multipart==0.0.37
+PyYAML==6.0.5

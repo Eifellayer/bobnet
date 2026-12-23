@@ -1,0 +1,258 @@
+"""Schnittstelle für die Oberfläche des Besitzers. Erreichbar nur über Home Assistant (Ingress)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import time
+from collections import Counter
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.routing import Route
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from einstellungen import INGRESS_VON, LAUF, PORT_MCP, VERSION
+from logbuch import Logbuch
+from speicher import AKTIV, ARCHIV, EINGANG, HAUS, SUCHBAR, Ablehnung, Notiz, Speicher, als_datum
+from zugang import ROLLEN, Zugaenge
+
+log = logging.getLogger("seite")
+OBERFLAECHE = Path(__file__).parent / "oberflaeche"
+
+_SAETZE = {
+    "Neu": "hat sich {t} gemerkt", "Eingang": "möchte sich {t} merken", "Zusammengeführt": "hat mehrere Notizen zu {t} zusammengefasst",
+    "Ergänzt": "hat {t} ergänzt", "Ersetzt": "hat {t} neu geschrieben", "Geprüft": "hat {t} geprüft: stimmt noch",
+    "Geändert": "hat {t} geändert", "Eingeordnet": "hat {t} neu einsortiert", "Archiviert": "hat {t} ins Archiv gelegt",
+    "Freigegeben": "hat {t} freigegeben", "Abgelehnt": "hat {t} abgelehnt", "Zurückgeholt": "hat {t} aus dem Archiv geholt",
+    "Gelöscht": "hat {t} gelöscht", "Behalten": "hat festgelegt, dass {t} dauerhaft bleibt",
+    "Kurzzeit": "hat {t} für die Müllabfuhr freigegeben", "Aufgestiegen": "hat {t} dauerhaft übernommen, weil es oft gebraucht wird",
+    "Müll geleert": "hat Ungenutztes endgültig aus dem Archiv geworfen: {t}", "Regeln geändert": "hat die Regeln geändert", "Zuständigkeit": "hat eingetragen, wofür das Projekt {t} zuständig ist",
+}
+_NEBENBEI = ("Prüfdaten", "Start:")
+
+
+def satz(eintrag: dict[str, str]) -> dict[str, str] | None:
+    """Macht aus einem Verlaufseintrag einen Satz, den man ohne Technikwissen versteht."""
+    was = eintrag["was"]
+    if was.startswith(_NEBENBEI):
+        return None
+    wer = {"Besitzer": "Du", "Pflege": "Der Speicher"}.get(eintrag["wer"], eintrag["wer"])
+    zurueck = re.fullmatch(r'(?:Revert|Reapply) "(.*)"', was)
+    if zurueck:
+        rest = zurueck.group(1).split(": ", 1)[-1]
+        text = f"hat eine Änderung zurückgenommen: „{rest}“"
+    elif was.startswith("Zurückgesetzt"):
+        text = "hat den Speicher auf einen Sicherungspunkt zurückgesetzt"
+    elif was.startswith("Hausdaten: "):
+        text = f"hat seine Gerätedaten abgeglichen: {was.removeprefix('Hausdaten: ')}"
+    elif was == "Von Hand geändert":
+        text = "hat Dateien direkt im Ordner geändert"
+    else:
+        vorsatz, _, titel = was.partition(": ")
+        text = _SAETZE.get(vorsatz, "hat {t} bearbeitet").format(t=f"„{titel}“")
+    if wer == "Du":
+        text = re.sub(r"^hat ", "hast ", text)
+        text = text.replace("hast sich", "hast dir")
+    return {"id": eintrag["id"], "zeit": eintrag["zeit"], "wer": wer, "satz": f"{wer} {text}."}
+
+
+def _kurz(speicher: Speicher, n: Notiz, auszug: str = "") -> dict[str, Any]:
+    faellig = speicher.faellig_am(n)
+    return {
+        "pfad": n.pfad, "titel": n.titel, "kurz": str(n.kopf.get("kurz") or "") or " ".join(n.inhalt.split())[:180],
+        "art": n.art or "wissen", "stand": str(als_datum(n.kopf.get("stand")) or n.geaendert), "wer": str(n.kopf.get("ki") or ""),
+        "projekt": str(n.kopf.get("projekt") or ""), "zustand": speicher.zustand(n), "faellig": str(faellig) if faellig else "",
+        "dauer": speicher.dauer(n), "verfaellt": str(speicher.verfaellt_am(n) or ""), "sicherheit": str(n.kopf.get("sicherheit") or ""), "warnung": str(n.kopf.get("warnung") or ""), "auszug": auszug,
+        "archiv_grund": re.sub(r"ersetzt durch .*", "durch eine neuere Notiz ersetzt", str(n.kopf.get("archiv_grund") or "")),
+    }
+
+
+def _ganz(speicher: Speicher, n: Notiz) -> dict[str, Any]:
+    def titel(pfad: str) -> dict[str, str] | None:
+        try:
+            return {"pfad": pfad, "titel": speicher.lesen(pfad).titel}
+        except Ablehnung:
+            return None
+
+    verwandt = [v for p in dict.fromkeys([*(n.kopf.get("gehoert_zu") or []), *speicher.verweise_auf(n.pfad)]) if (v := titel(str(p)))]
+    return {**_kurz(speicher, n), "inhalt": n.inhalt, "version": n.version, "quelle": str(n.kopf.get("quelle") or ""),
+            "erstellt": str(n.kopf.get("erstellt") or ""), "geprueft": str(n.kopf.get("geprueft") or ""),
+            "ablauf": str(n.kopf.get("ablauf") or ""), "schlagworte": n.kopf.get("schlagworte") or [], "verwandt": verwandt,
+            "langzeit_grund": str(n.kopf.get("langzeit_grund") or ""), "eigenes": speicher.eigenes(n), "nutzung": speicher.nutzung(n.pfad)}
+
+
+class NurIngress:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and INGRESS_VON != "*" and (scope.get("client") or [""])[0] != INGRESS_VON:
+            await JSONResponse({"fehler": "Nur über Home Assistant erreichbar."}, 403)(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adresse: str) -> ASGIApp:
+    def netz() -> dict[str, str]:
+        try:
+            return json.loads((LAUF / "netz.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            return {"zustand": "aus"}
+
+    def ereignisse(anzahl: int) -> list[dict[str, str]]:
+        return [s for e in speicher.aenderungen(anzahl * 2) if (s := satz(e))][:anzahl]
+
+    def ueberblick(_: dict) -> dict:
+        notizen = speicher.alle()
+        messung = sorted(speicher.suche.messungen)
+        return {
+            "arten": dict(Counter(n.art or "wissen" for n in notizen)), "anzahl": len(notizen),
+            "eingang": [_kurz(speicher, n) for n in speicher.alle(EINGANG)],
+            "faellig": [_kurz(speicher, n) for n in speicher.faellige()],
+            "ereignisse": ereignisse(12), "archiv": len(speicher.alle(ARCHIV)), "nachfragen": [_kurz(speicher, n) for n in speicher.nachfragen()],
+            "suche": {"zustand": speicher.suche.zustand, "meldung": speicher.suche.meldung,
+                      "ms": round(messung[len(messung) // 2], 1) if messung else None, "anzahl": len(messung)},
+            "netz": netz(), "adresse": adresse, "version": VERSION, "gesperrt": sum(z.gesperrt for z in zugaenge.alle()),
+            "projekte": [{"pfad": n.pfad, "projekt": str(n.kopf.get("projekt")), "themen": n.kopf.get("themen"), "gerade": str(n.kopf.get("gerade") or ""),
+                          "stand": str(n.kopf.get("stand"))} for n in speicher.zustaendigkeit()],
+            "kis": [z.name for z in zugaenge.alle()], "haus": {**speicher.haus_stand, "notizen": len(speicher.alle(HAUS))},
+        }
+
+    def suchen(d: dict) -> dict:
+        frage = str(d.get("frage", "")).strip()[:300]
+        treffer = speicher.finden(frage, 20, d.get("art") or None) if len(frage) >= 2 else []
+        return {"notizen": [_kurz(speicher, t.notiz, t.auszug) for t in treffer]}
+
+    def liste(d: dict) -> dict:
+        wahl = d.get("wahl")
+        if wahl == "nachfragen":
+            return {"notizen": [_kurz(speicher, n) for n in speicher.nachfragen()]}
+        ordner = {"archiv": (ARCHIV,), "eingang": (EINGANG,), "haus": (HAUS,)}.get(wahl, AKTIV)
+        notizen = speicher.faellige() if wahl == "faellig" else speicher.alle(*ordner)
+        notizen = [n for n in notizen if not d.get("art") or (n.art or "wissen") == d["art"]]
+        notizen.sort(key=lambda n: str(n.kopf.get("archiviert") or n.kopf.get("stand") or n.geaendert), reverse=True)
+        return {"notizen": [_kurz(speicher, n) for n in notizen[:500]]}
+
+    def oeffnen(d: dict) -> dict:
+        n = speicher.lesen(str(d["pfad"]), (*SUCHBAR, ARCHIV, EINGANG))
+        speicher.benutzt(n.pfad)
+        return _ganz(speicher, n)
+
+    def verlauf(d: dict) -> dict:
+        return {"ereignisse": ereignisse(min(int(d.get("anzahl", 100)), 500)), "punkte": speicher.sicherungspunkte()}
+
+    def unterschied(d: dict) -> dict:
+        """Nur die geänderten Textzeilen, ohne die technischen Angaben am Anfang jeder Notiz."""
+        zeilen, kopf = [], False
+        for z in speicher.unterschied(str(d["id"])).splitlines():
+            if z.startswith("diff --git"):
+                kopf = False
+            elif z.startswith("@@"):
+                kopf = True
+            elif kopf and z[:1] in "+-" and z[1:].strip() and not re.match(
+                    r"[+-](?:---$|- |(?:titel|kurz|art|projekt|stand|pruefen_ab|ablauf|sicherheit|quelle|ki|schlagworte|gehoert_zu"
+                    r"|ersetzt|erstellt|geprueft|themen|gerade|ha_id|dauer|langzeit_grund|archiv\w*|warnung):)", z):
+                zeilen.append({"neu": z[0] == "+", "text": z[1:]})
+        return {"zeilen": zeilen[:200]}
+
+    def kis(_: dict) -> dict:
+        return {"kis": [vars(z) for z in zugaenge.alle()], "protokoll": zugaenge.protokoll(80), "adresse": adresse,
+                "port": PORT_MCP, "netz": netz(), "rollen": ROLLEN}
+
+    def statistik(d: dict) -> dict:
+        stunden = max(1.0, min(float(d.get("stunden", 168)), 24 * 90))
+        fremd = [p for p in zugaenge.protokoll(500) if p["ergebnis"] != "ok" and p["zeit"] > time.time() - stunden * 3600]
+        titel = {n.pfad: n.titel for n in speicher.alle(*SUCHBAR)}
+        werte = logbuch.auswertung(stunden)
+        for reihe in (werte["oft_geoeffnet"], werte["oft_gefunden"]):
+            for z in reihe:
+                z["titel"] = titel.get(z["pfad"], z["pfad"].rsplit("/", 1)[-1].removesuffix(".md"))
+        return {**werte, "fremde": sum(p["anzahl"] for p in fremd), "suchtexte_tage": logbuch.suchtexte_tage, "log_tage": logbuch.log_tage,
+                "letzte": logbuch.letzte(int(d.get("letzte", 100)))}
+
+    def haus_jetzt(_: dict) -> None:
+        if not speicher.einst.haus_uebernehmen:
+            raise Ablehnung("Die Übernahme aus Home Assistant ist in den Einstellungen der App ausgeschaltet.")
+        speicher.haus_stand = {**speicher.haus_stand, "zustand": "wartet", "erzwingen": True}
+        (LAUF / "app").mkdir(parents=True, exist_ok=True)
+        (LAUF / "app" / "haus-bitte").touch()
+
+    def tun(arbeit: Callable[[dict], Any]) -> Callable[[dict], dict]:
+        def f(d: dict) -> dict:
+            ergebnis = arbeit(d)
+            if isinstance(ergebnis, Notiz):
+                return _ganz(speicher, ergebnis)
+            return {"pfad": ergebnis} if isinstance(ergebnis, str) else {"ok": True}
+        return f
+
+    def code(d: dict) -> dict:
+        wert, sekunden = zugaenge.code_erzeugen(str(d["rolle"]))
+        return {"code": wert, "minuten": sekunden // 60}
+
+    def schluessel(d: dict) -> dict:
+        zugang, wert = zugaenge.schluessel_anlegen(str(d.get("name", "")), str(d["rolle"]))
+        zugaenge.notieren(zugang.name, "Verbunden", ROLLEN[zugang.rolle], zugang=zugang.id)
+        return {"name": zugang.name, "schluessel": wert}
+
+    aktionen: dict[str, Callable[[dict], dict]] = {
+        "ueberblick": ueberblick, "suchen": suchen, "liste": liste, "verlauf": verlauf, "unterschied": unterschied, "kis": kis,
+        "notiz": oeffnen,
+        "merken": tun(lambda d: speicher.selbst_merken(str(d["text"]), str(d.get("art") or "wissen"), d.get("ablauf") or None,
+                                                       d.get("gehoert_zu") or None)),
+        "aendern": tun(lambda d: speicher.selbst_aendern(str(d["pfad"]), str(d["version"]), str(d["inhalt"]), d.get("titel"),
+                                                         d.get("art"), d.get("ablauf") or None)),
+        "archivieren": tun(lambda d: speicher.archivieren(str(d["pfad"]), str(d["version"]), "vom Besitzer archiviert", "Besitzer")),
+        "bestaetigen": tun(lambda d: speicher.selbst_bestaetigen(str(d["pfad"]))),
+        "uebernehmen": tun(lambda d: speicher.uebernehmen(str(d["pfad"]))),
+        "ablehnen": tun(lambda d: speicher.ablehnen(str(d["pfad"]))),
+        "zurueckholen": tun(lambda d: speicher.zurueckholen(str(d["pfad"]))),
+        "behalten": tun(lambda d: speicher.behalten(str(d["pfad"]), bool(d["dauerhaft"]))),
+        "loeschen": tun(lambda d: speicher.loeschen(str(d["pfad"]))),
+        "rueckgaengig": tun(lambda d: speicher.rueckgaengig(str(d["id"]))),
+        "punkt": tun(lambda d: speicher.sicherungspunkt(str(d.get("name", "")))),
+        "zuruecksetzen": tun(lambda d: speicher.zuruecksetzen(str(d["id"]))),
+        "regeln": lambda _: speicher.regeln(),
+        "regeln_setzen": tun(lambda d: speicher.regeln_setzen(str(d["name"]), str(d["text"]))),
+        "code": code, "schluessel": schluessel, "statistik": statistik, "haus_jetzt": tun(haus_jetzt),
+        "ki_recht": tun(lambda d: zugaenge.rolle_setzen(str(d["id"]), str(d["rolle"]))),
+        "ki_sperren": tun(lambda d: zugaenge.sperren(str(d["id"]), bool(d["gesperrt"]))),
+        "ki_entfernen": tun(lambda d: zugaenge.entfernen(str(d["id"]))),
+    }
+
+    async def api(request: Request) -> Response:
+        # Der eigene Kopf verhindert, dass fremde Webseiten Aktionen auslösen.
+        if request.headers.get("x-bobnet") != "1":
+            return JSONResponse({"fehler": "Ungültige Anfrage."}, 403)
+        aktion = aktionen.get(request.path_params["aktion"])
+        if not aktion:
+            return JSONResponse({"fehler": "Das gibt es nicht."}, 404)
+        try:
+            daten = json.loads(await request.body() or b"{}")
+            return JSONResponse(await asyncio.to_thread(aktion, daten), headers={"Cache-Control": "no-store"})
+        except (Ablehnung, KeyError, ValueError) as fehler:
+            text = str(fehler) if isinstance(fehler, (Ablehnung, ValueError)) and not isinstance(fehler, json.JSONDecodeError) else "Angaben fehlen."
+            return JSONResponse({"fehler": text}, 400)
+        except Exception:
+            log.exception("Aktion fehlgeschlagen")
+            return JSONResponse({"fehler": "Das hat nicht geklappt. Im Protokoll der App steht der Grund."}, 500)
+
+    async def datei(request: Request) -> Response:
+        name = request.path_params.get("name") or "index.html"
+        if name not in ("index.html", "stil.css", "app.js"):
+            return JSONResponse({"fehler": "Das gibt es nicht."}, 404)
+        return FileResponse(OBERFLAECHE / name, headers={
+            "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                                       "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"})
+
+    return NurIngress(Starlette(routes=[
+        Route("/api/{aktion}", api, methods=["POST"]), Route("/", datei), Route("/{name}", datei),
+    ]))
+
+

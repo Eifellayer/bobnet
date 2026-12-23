@@ -1,0 +1,126 @@
+"""Debug-Log: was die KIs tun, wie schnell es geht und was schiefläuft.
+
+Bleibt auf dem Gerät. Notiztexte und Zugangsdaten stehen nie darin, Suchtexte löschen sich nach kurzer Zeit.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Any
+
+GRENZE = 50_000
+WERKZEUGE_LESEN = ("start", "suchen", "lesen", "verwalten: liste", "verwalten: dubletten", "verwalten: veraltete", "verwalten: auswertung")
+ZEICHEN_JE_TOKEN = 3  # vorsichtige Schätzung für deutschen Text
+
+
+def _stufe(werte: list[float], anteil: float) -> float | None:
+    return round(sorted(werte)[min(len(werte) - 1, int(len(werte) * anteil))], 1) if werte else None
+
+
+class Logbuch:
+    def __init__(self, datei: Path, log_tage: int = 90, suchtexte_tage: int = 14) -> None:
+        datei.parent.mkdir(parents=True, exist_ok=True)
+        self.log_tage, self.suchtexte_tage = log_tage, suchtexte_tage
+        self._sperre = threading.RLock()
+        self._db = sqlite3.connect(datei, check_same_thread=False, isolation_level=None)
+        self._db.row_factory = sqlite3.Row
+        self._db.executescript("""
+            PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;
+            CREATE TABLE IF NOT EXISTS log(nr INTEGER PRIMARY KEY AUTOINCREMENT, zeit REAL, wer TEXT, projekt TEXT, werkzeug TEXT,
+                ms REAL, ergebnis TEXT, grund TEXT, treffer INTEGER, woertlich INTEGER, pfade TEXT, frage TEXT, suche TEXT,
+                zeichen INTEGER DEFAULT 0, zeichen_rein INTEGER DEFAULT 0);
+            CREATE INDEX IF NOT EXISTS log_zeit ON log(zeit);
+            CREATE TABLE IF NOT EXISTS tag(tag TEXT PRIMARY KEY, daten TEXT);
+        """)
+        self.aufraeumen()
+
+    def _x(self, sql: str, *werte: object) -> list[sqlite3.Row]:
+        with self._sperre:
+            return self._db.execute(sql, werte).fetchall()
+
+    def eintragen(self, wer: str, werkzeug: str, ms: float, *, ergebnis: str = "ok", grund: str = "", projekt: str = "",
+                  treffer: int | None = None, woertlich: int | None = None, pfade: list[str] | None = None, frage: str = "",
+                  suche: str = "", zeichen: int = 0, zeichen_rein: int = 0) -> None:
+        """„zeichen“ ist die an die KI ausgelieferte Textmenge, „zeichen_rein“ die von ihr geschickte."""
+        self._x("INSERT INTO log(zeit,wer,projekt,werkzeug,ms,ergebnis,grund,treffer,woertlich,pfade,frage,suche,zeichen,zeichen_rein) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", time.time(), wer[:60], projekt[:60], werkzeug[:40], round(ms, 1), ergebnis, grund[:300],
+                treffer, woertlich, json.dumps((pfade or [])[:15], ensure_ascii=False), frage[:300], suche, zeichen, zeichen_rein)
+
+    def aufraeumen(self) -> None:
+        jetzt = time.time()
+        self._x("UPDATE log SET frage='' WHERE frage!='' AND zeit < ?", jetzt - self.suchtexte_tage * 86400)
+        self._x("DELETE FROM log WHERE zeit < ? OR nr <= (SELECT MAX(nr) FROM log) - ?", jetzt - self.log_tage * 86400, GRENZE)
+
+    def tagesstand(self, daten: dict[str, Any]) -> None:
+        self._x("INSERT OR REPLACE INTO tag VALUES(?,?)", time.strftime("%Y-%m-%d"), json.dumps(daten, ensure_ascii=False))
+
+    def tage(self, anzahl: int = 60) -> list[dict[str, Any]]:
+        """Ein Eintrag je Tag, älteste zuerst, mit dem Zuwachs je Projekt gegenüber dem Vortag."""
+        zeilen = [{"tag": z["tag"], **json.loads(z["daten"])} for z in self._x("SELECT * FROM tag ORDER BY tag DESC LIMIT ?", anzahl + 1)][::-1]
+        for vorher, z in zip(zeilen, zeilen[1:], strict=False):
+            z["zuwachs"] = {p: d for p, n in z["je_projekt"].items() if (d := n - vorher["je_projekt"].get(p, 0))}
+        return zeilen[-anzahl:]
+
+    def letzte(self, anzahl: int = 200) -> list[dict[str, Any]]:
+        return [{**dict(z), "pfade": json.loads(z["pfade"] or "[]")} for z in self._x("SELECT * FROM log ORDER BY nr DESC LIMIT ?", anzahl)]
+
+    def auswertung(self, stunden: float = 24 * 7) -> dict[str, Any]:
+        """Zusammenfassung für den Besitzer und für die KI, die den Test auswertet."""
+        zeilen = self._x("SELECT * FROM log WHERE zeit >= ? ORDER BY nr", time.time() - stunden * 3600)
+        je_ki: dict[str, Counter] = defaultdict(Counter)
+        je_projekt: dict[str, Counter] = defaultdict(Counter)
+        dauer: dict[str, list[float]] = defaultdict(list)
+        geoeffnet: Counter[str] = Counter()
+        gefunden: Counter[str] = Counter()
+        gruende: Counter[str] = Counter()
+        leer: Counter[str] = Counter()
+        aehnlich: Counter[str] = Counter()
+        fehler: list[dict[str, str]] = []
+        for z in zeilen:
+            art = "gelesen" if z["werkzeug"] in WERKZEUGE_LESEN else "geschrieben"
+            for topf in (je_ki[z["wer"]], je_projekt[z["projekt"] or "ohne Angabe"]):
+                topf["aufrufe"] += 1
+                topf[art if z["ergebnis"] == "ok" else z["ergebnis"]] += 1
+                topf["tokens_geschaetzt"] += (z["zeichen"] + z["zeichen_rein"]) // ZEICHEN_JE_TOKEN
+            dauer[z["werkzeug"]].append(z["ms"])
+            pfade = json.loads(z["pfade"] or "[]")
+            if z["werkzeug"] == "lesen" and z["ergebnis"] == "ok":
+                geoeffnet.update(pfade)
+            if z["werkzeug"] == "suchen" and z["ergebnis"] == "ok":
+                gefunden.update(pfade)
+                text = z["frage"] or "(Suchtext schon gelöscht)"
+                if not z["treffer"]:
+                    leer[text] += 1
+                elif not z["woertlich"]:
+                    aehnlich[text] += 1
+            if z["ergebnis"] == "abgelehnt":
+                gruende[f"{z['werkzeug']}: {z['grund'][:110]}"] += 1
+            elif z["ergebnis"] == "fehler":
+                fehler.append({"zeit": time.strftime("%d.%m.%Y %H:%M", time.localtime(z["zeit"])), "werkzeug": z["werkzeug"],
+                               "wer": z["wer"], "grund": z["grund"]})
+        suchen = [z for z in zeilen if z["werkzeug"] == "suchen" and z["ergebnis"] == "ok"]
+        return {
+            "zeitraum_stunden": round(stunden, 1), "aufrufe": len(zeilen),
+            "tokens_geschaetzt": {"an_die_kis": sum(z["zeichen"] for z in zeilen) // ZEICHEN_JE_TOKEN,
+                                  "von_den_kis": sum(z["zeichen_rein"] for z in zeilen) // ZEICHEN_JE_TOKEN},
+            "taeglich": self.tage(max(1, round(stunden / 24))),
+            "suche": {"anzahl": len(suchen), "ohne_treffer": sum(leer.values()), "nur_aehnliches": sum(aehnlich.values()),
+                      "ms_mitte": _stufe([z["ms"] for z in suchen], 0.5), "ms_95_prozent": _stufe([z["ms"] for z in suchen], 0.95),
+                      "ms_langsamste": _stufe([z["ms"] for z in suchen], 1.0),
+                      "mit_bedeutung": sum(z["suche"] == "aktiv" for z in suchen)},
+            "je_ki": {k: dict(v) for k, v in je_ki.items()}, "je_projekt": {k: dict(v) for k, v in je_projekt.items()},
+            "je_werkzeug": {k: {"anzahl": len(v), "ms_mitte": _stufe(v, 0.5), "ms_95_prozent": _stufe(v, 0.95)} for k, v in dauer.items()},
+            "suchen_ohne_treffer": [{"frage": f, "anzahl": n} for f, n in leer.most_common(20)],
+            "suchen_nur_aehnlich": [{"frage": f, "anzahl": n} for f, n in aehnlich.most_common(20)],
+            "ablehnungen": [{"grund": g, "anzahl": n} for g, n in gruende.most_common(20)], "fehler": fehler[-20:],
+            "oft_geoeffnet": [{"pfad": p, "anzahl": n} for p, n in geoeffnet.most_common(10)],
+            "oft_gefunden": [{"pfad": p, "anzahl": n} for p, n in gefunden.most_common(10)],
+        }
+
+    def schliessen(self) -> None:
+        with self._sperre:
+            self._db.close()

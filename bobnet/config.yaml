@@ -1,0 +1,70 @@
+name: BobNet
+version: "0.1.0"
+slug: bobnet
+description: "Gemeinsamer Langzeitspeicher für Claude und ChatGPT, lokal als Markdown-Notizen"
+url: https://github.com/Eifellayer/bobnet
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+init: false
+stage: experimental
+timeout: 30
+# Nur für die Übernahme der Gerätedaten (haus_uebernehmen). Den Zugang bekommt allein der getrennte Leseprozess haus.py,
+# nicht der Teil, mit dem die KIs reden. Bewusst ohne hassio_api.
+homeassistant_api: true
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:brain
+panel_title: BobNet
+ports:
+  8765/tcp: 8765
+watchdog: http://[HOST]:[PORT:8765]/gesund
+map:
+  - type: app_config
+    read_only: false
+backup_exclude:
+  - "*/modelle/**"
+  - "*/index/**"
+options:
+  suchmodell: deutsch
+  projekt_tage: 90
+  version_tage: 180
+  kurz_archiv_tage: 90
+  kurz_loeschen_tage: 90
+  aufstieg_tage: 3
+  lang_fragen_tage: 730
+  eingang_tage: 30
+  geheimnisse_blockieren: true
+  haus_uebernehmen: false
+  log_tage: 90
+  suchtexte_tage: 14
+  erlaubte_dienste:
+    - claude.ai
+    - claude.com
+    - chatgpt.com
+    - localhost
+    - 127.0.0.1
+  fernzugriff: false
+  tailscale_name: bobnet
+  besitzer: ""
+schema:
+  suchmodell: list(deutsch|klein|aus)
+  projekt_tage: int(0,3650)
+  version_tage: int(0,3650)
+  kurz_archiv_tage: int(0,3650)
+  kurz_loeschen_tage: int(0,3650)
+  aufstieg_tage: int(2,365)
+  lang_fragen_tage: int(0,3650)
+  eingang_tage: int(0,3650)
+  geheimnisse_blockieren: bool
+  haus_uebernehmen: bool
+  log_tage: int(1,365)
+  suchtexte_tage: int(0,90)
+  erlaubte_dienste:
+    - str
+  fernzugriff: bool
+  tailscale_name: match(^[a-z0-9-]{1,40}$)
+  oeffentliche_adresse: url?
+  besitzer: str?
