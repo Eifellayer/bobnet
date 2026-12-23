@@ -8,4 +8,7 @@ Gemeinsames Gedächtnis für {BESITZER} und die angebundenen KIs. Der Ordner zei
 - `03-Wissen`: Geräte, Technik, gelöste Fehler, Versionen.
 - `04-Projekte`: laufende Vorhaben und Termine. Wird regelmäßig geprüft.
 - `05-Entscheidungen`: was entschieden wurde und warum.
-- `99-Archiv`: abgelaufen oder ersetzt. Taucht in der Suche nicht auf.
+- `06-Haus`: Räume, Geräte und Automationen aus Home Assistant. Schreibt nur die App selbst.
+- `99-Archiv`: abgelaufen, ersetzt oder lange nicht gebraucht. Taucht in der Suche nicht auf.
+
+Jede Notiz ist Kurzzeit oder Langzeit. Kurzzeit verfällt, wenn sie niemand mehr öffnet. In die Langzeit gehört, was man sich nicht einfach wieder beschaffen kann.

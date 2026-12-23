@@ -1,0 +1,54 @@
+configuration:
+  suchmodell:
+    name: Search model
+    description: "“deutsch” understands meaning best, “klein” needs less memory, “aus” searches words only."
+  projekt_tage:
+    name: Review projects after (days)
+    description: 0 turns this off.
+  version_tage:
+    name: Review versions and prices after (days)
+    description: 0 turns this off.
+  kurz_archiv_tage:
+    name: Archive unused short-term notes after (days)
+    description: 0 turns this off.
+  kurz_loeschen_tage:
+    name: Delete archived short-term notes after (days)
+    description: 0 turns this off.
+  aufstieg_tage:
+    name: Keep a note for good after (days of use)
+    description: A note used on this many different days becomes long-term.
+  lang_fragen_tage:
+    name: Ask about unused long-term notes after (days)
+    description: 0 turns this off.
+  eingang_tage:
+    name: Archive unapproved entries after (days)
+    description: 0 turns this off.
+  geheimnisse_blockieren:
+    name: Reject secrets
+    description: Rejects entries that look like a password, key, PIN or account number.
+  haus_uebernehmen:
+    name: Import device data
+    description: Creates notes about rooms, devices and automations from Home Assistant. Read-only.
+  log_tage:
+    name: Keep debug log for (days)
+    description: Older entries are deleted.
+  suchtexte_tage:
+    name: Keep search texts for (days)
+    description: What was searched for disappears from the log after this time.
+  erlaubte_dienste:
+    name: Allowed services
+    description: Only AIs from these providers can sign in over the internet.
+  fernzugriff:
+    name: Remote access
+    description: Makes the connection for the AIs reachable through Tailscale. Needed for Claude on web and mobile and for ChatGPT.
+  tailscale_name:
+    name: Tailscale name
+    description: How BobNet appears in your Tailscale list.
+  oeffentliche_adresse:
+    name: Public address
+    description: Only if you use your own HTTPS address instead of Tailscale.
+  besitzer:
+    name: Your name
+    description: What the AIs call you.
+network:
+  8765/tcp: Connection for the AIs (sign-in required)

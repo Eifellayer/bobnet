@@ -1,0 +1,60 @@
+# BobNet
+
+Ein gemeinsames Gedächtnis für deine KIs. Alles liegt als Textdatei auf deinem Gerät.
+
+## Loslegen
+
+1. Starte die App und öffne **BobNet** in der Seitenleiste.
+2. Lies unter **Mehr** die Regeln für deine KIs und ändere, was dir nicht passt.
+3. Verbinde unter **KIs** Claude und ChatGPT.
+
+Beim ersten Start lädt die App ein Suchmodell von Hugging Face herunter. Bis es da ist, findet die Suche nur genaue Wörter. Danach arbeitet die Suche ganz auf deinem Gerät.
+
+## Claude und ChatGPT verbinden
+
+Claude im Web und am Handy und ChatGPT rufen BobNet über das Internet auf. Dafür braucht die App eine öffentliche Adresse. Am einfachsten geht das mit Tailscale:
+
+1. Schalte in den Einstellungen der App **Fernzugriff** ein und starte sie neu.
+2. Öffne in BobNet die Seite **KIs** und folge dem Link zu Tailscale. Dort stimmst du einmal zu.
+3. Trag die angezeigte Adresse bei Claude oder ChatGPT als eigenen Connector ein.
+4. Hol dir auf der Seite **KIs** einen Code und gib ihn auf der Seite ein, die sich beim Verbinden öffnet.
+
+Der Fernzugriff gibt nur den Anschluss für die KIs frei. Deine BobNet-Seite und Home Assistant sind darüber nicht erreichbar. Hast du schon eine eigene öffentliche Adresse mit HTTPS, trag sie stattdessen unter **Öffentliche Adresse** ein und leite sie auf Port 8765.
+
+Programme im Heimnetz, zum Beispiel Claude Code, verbindest du mit einem Schlüssel von der Seite **KIs** und der Adresse `http://DEIN-HOME-ASSISTANT:8765/mcp`. Der Schlüssel geht dabei unverschlüsselt durchs Heimnetz.
+
+## Wer darf was?
+
+- **Darf nur lesen:** sucht und liest.
+- **Darf vorschlagen, du gibst frei:** neue Einträge warten unter **Zu klären** auf dich. Andere KIs sehen sie erst danach.
+- **Darf lesen und schreiben:** trägt direkt ein.
+
+Keine KI kann endgültig löschen, die Regeln ändern oder etwas in Home Assistant steuern. Was eine KI liest, geht an ihren Anbieter. Schreib deshalb nichts hinein, was dort nicht hin soll.
+
+## Kurzzeit und Langzeit
+
+Neues landet in der **Kurzzeit**. Öffnet es 90 Tage lang niemand, kommt es ins Archiv, nach weiteren 90 Tagen löscht die App es. Wird es an mehreren Tagen gebraucht, steigt es in die **Langzeit** auf.
+
+In der Langzeit bleiben deine eigenen Einträge, Vorlieben, Entscheidungen und alles, wofür eine KI einen guten Grund nennt. Dort löscht nur du. Nach zwei Jahren ohne Nutzung fragt BobNet nach.
+
+Alle Fristen kannst du in den Einstellungen ändern. 0 schaltet eine Frist aus.
+
+Gelöschte Notizen stehen noch im Verlauf und in älteren Backups. So lässt sich ein Fehler zurücknehmen. Etwas wirklich Geheimes gehört deshalb gar nicht erst hinein.
+
+## Daten aus Home Assistant
+
+Mit **Gerätedaten übernehmen** legt BobNet Notizen über Räume, Geräte, Automationen, Skripte, Dashboards und Apps an und gleicht sie stündlich ab. Es liest nur. Messwerte, Anwesenheit, Standorte, Kamerabilder und Zugangsdaten bleiben draußen. Eigene Ergänzungen stehen in eigenen Notizen und werden nie überschrieben.
+
+## Wo liegen die Notizen?
+
+Im Ordner `addon_configs`, Unterordner mit `bobnet` im Namen, darin `notizen`. Du erreichst ihn zum Beispiel über Samba und kannst ihn auch mit Obsidian öffnen. Die Notizen sind in den Backups von Home Assistant enthalten, wenn du BobNet mitsicherst.
+
+## Auswertung und Debug-Log
+
+Die Seite **Auswertung** zeigt, wie oft gesucht wird, was nicht gefunden wurde, was abgelehnt wurde und wie viel Text BobNet an die KIs schickt. Das Log bleibt auf dem Gerät und enthält keine Notiztexte und keine Zugangsdaten. Suchtexte verschwinden nach 14 Tagen.
+
+## Wenn etwas nicht klappt
+
+- **Eine KI bekommt keine Verbindung:** Sieh auf der Seite **KIs** nach, ob sie abgewiesen wurde. Codes gelten zehn Minuten und nur einmal.
+- **Die Suche findet nur genaue Wörter:** Unter **Mehr** steht, ob das Suchmodell geladen ist.
+- **Etwas ist durcheinander:** Nimm im **Blog** den letzten Schritt zurück oder geh unter **Mehr** zu einem Sicherungspunkt.

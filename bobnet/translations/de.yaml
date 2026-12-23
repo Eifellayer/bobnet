@@ -1,0 +1,54 @@
+configuration:
+  suchmodell:
+    name: Suchmodell
+    description: „deutsch“ versteht die Bedeutung am besten. „klein“ braucht weniger Speicher. „aus“ sucht nur nach Wörtern.
+  projekt_tage:
+    name: Projekte prüfen nach (Tage)
+    description: So lange gilt ein Projektstand als aktuell. 0 schaltet die Prüfung aus.
+  version_tage:
+    name: Versionen und Preise prüfen nach (Tage)
+    description: So lange gelten Versionen und Preise als aktuell. 0 schaltet die Prüfung aus.
+  kurz_archiv_tage:
+    name: Kurzzeit ins Archiv nach (Tage)
+    description: Wird eine Kurzzeitnotiz so lange nicht geöffnet, kommt sie ins Archiv. 0 schaltet das aus.
+  kurz_loeschen_tage:
+    name: Kurzzeit löschen nach (Tage im Archiv)
+    description: Danach löscht die App die Notiz aus dem Archiv. 0 schaltet das aus.
+  aufstieg_tage:
+    name: In die Langzeit ab (Nutzungstage)
+    description: An so vielen verschiedenen Tagen muss eine Notiz gebraucht werden, um dauerhaft zu bleiben.
+  lang_fragen_tage:
+    name: Langzeit nachfragen nach (Tage)
+    description: Nach so langer Zeit ohne Nutzung fragt BobNet, ob eine Langzeitnotiz weg kann. 0 schaltet das aus.
+  eingang_tage:
+    name: Eingang leeren nach (Tage)
+    description: Nicht freigegebene Einträge kommen danach ins Archiv. 0 schaltet das aus.
+  geheimnisse_blockieren:
+    name: Geheimnisse ablehnen
+    description: Lehnt Einträge ab, die nach Passwort, Schlüssel, PIN oder Kontonummer aussehen.
+  haus_uebernehmen:
+    name: Gerätedaten übernehmen
+    description: Legt Notizen über Räume, Geräte und Automationen aus Home Assistant an. BobNet liest nur.
+  log_tage:
+    name: Debug-Log aufheben (Tage)
+    description: Ältere Einträge löscht die App.
+  suchtexte_tage:
+    name: Suchtexte aufheben (Tage)
+    description: Wonach gesucht wurde, verschwindet nach dieser Zeit aus dem Log.
+  erlaubte_dienste:
+    name: Erlaubte Dienste
+    description: Nur KIs dieser Anbieter dürfen sich über das Internet anmelden.
+  fernzugriff:
+    name: Fernzugriff
+    description: Macht den Anschluss für die KIs über Tailscale im Internet erreichbar. Nötig für Claude im Web und am Handy und für ChatGPT.
+  tailscale_name:
+    name: Name bei Tailscale
+    description: So heißt BobNet in deiner Tailscale-Liste.
+  oeffentliche_adresse:
+    name: Öffentliche Adresse
+    description: Nur ausfüllen, wenn du statt Tailscale eine eigene Adresse mit HTTPS verwendest.
+  besitzer:
+    name: Dein Name
+    description: So nennen dich die KIs. Bleibt das Feld leer, steht dort „der Besitzer“.
+network:
+  8765/tcp: Anschluss für die KIs (nur mit Anmeldung)
