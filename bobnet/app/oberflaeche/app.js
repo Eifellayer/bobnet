@@ -308,8 +308,10 @@ const titelzeile = (titel, text, ...rest) => el("div", { class: "titelzeile" }, 
 
 /* --- Start ------------------------------------------------------------------------------------- */
 
-function merkfeld(nachher, gehoertZu = null) {
-  const text = el("textarea", { name: "text", placeholder: gehoertZu ? "Was gehört noch dazu?" : "Merk dir …", "aria-label": "Neuer Eintrag", rows: 1, required: true,
+function merkfeld(nachher, gehoertZu = null, frage = "") {
+  // Eine knappe Antwort wie „44“ findet später niemand wieder, deshalb steht dann die Frage davor.
+  const mitFrage = (t) => (!frage || !t || (frage.toLowerCase().match(/[\p{L}\d]{4,}/gu) || []).some((w) => t.toLowerCase().includes(w)) ? t : `${frage}: ${t}`);
+  const text = el("textarea", { name: "text", placeholder: gehoertZu ? "Was gehört noch dazu?" : frage ? "Deine Antwort …" : "Merk dir …", "aria-label": "Neuer Eintrag", rows: 1, required: true,
     onkeydown: (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.target.form.requestSubmit(); } });
   const tag = el("input", { type: "date", name: "ablauf", "aria-label": "Gilt bis", hidden: true });
   const streifen = el("div", { class: "streifen", hidden: true });
@@ -324,7 +326,7 @@ function merkfeld(nachher, gehoertZu = null) {
     e.preventDefault();
     beschaeftigt(e.submitter || e.target.querySelector("button.du"), async () => {
       const heute = HEUTE().toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" });
-      const n = await aendern("merken", { text: text.value.trim() || `Bild vom ${heute}`, art: art.value, ablauf: tag.value || null, gehoert_zu: gehoertZu }, dateien.length ? "Gemerkt, Bilder folgen …" : "Gemerkt. Alle KIs können es ab jetzt nachlesen.");
+      const n = await aendern("merken", { text: mitFrage(text.value.trim()) || `Bild vom ${heute}`, art: art.value, ablauf: tag.value || null, gehoert_zu: gehoertZu }, dateien.length ? "Gemerkt, Bilder folgen …" : "Gemerkt. Alle KIs können es ab jetzt nachlesen.");
       try { for (const d of dateien) await hochladen(n.pfad, d); if (dateien.length) melden("Gemerkt, mit Bild."); } catch (f) { melden(`Der Text ist gemerkt, aber: ${f.message}`, null, true); }
       await nachher(n);
     });
@@ -533,7 +535,10 @@ function bearbeiten(n, zurueck) {
 /* --- Zu klären ----------------------------------------------------------------------------------- */
 
 async function klaeren() {
-  await ueberblick();
+  const [{ luecken }] = await Promise.all([rufen("luecken"), ueberblick()]);
+  const luecke = (l) => { const platz = el("div"), fertig = async () => { await rufen("luecke_weg", { frage: l.frage }); await zeigen(); };
+    return el("article", { class: "fall" }, el("h3", {}, `„${l.frage}“`), el("p", { class: "klein" }, `${l.wer} hat ${seitZeit(l.zeit)} danach gesucht${l.projekt ? `, Projekt ${l.projekt}` : ""}`),
+      el("div", { class: "knopfreihe" }, knopf("Antwort eintragen", () => { platz.replaceChildren(el("div", { class: "himmel", style: "margin:1rem 0 0" }, merkfeld(fertig, null, l.frage))); platz.querySelector("textarea").focus(); }), knopf("Nicht wichtig", fertig)), platz); };
   const erledigen = (aktion, n, daten, meldung) => async () => { await aendern(aktion, { pfad: n.pfad, ...daten }, meldung); await zeigen(); };
   const fall = (n, ...knoepfe) => el("article", { class: "fall" }, el("h3", {}, el("a", { href: wegZu(n.pfad) }, n.titel)), el("p", {}, n.kurz), n.warnung && el("p", { class: "warnung" }, n.warnung),
     el("p", { class: "klein" }, `Von ${wername(n.wer) === "Du" ? "dir" : n.wer}${n.projekt ? `, Projekt ${n.projekt}` : ""}, Stand ${schoen(n.stand)}`), el("div", { class: "knopfreihe" }, knoepfe));
@@ -543,6 +548,7 @@ async function klaeren() {
     ["Stimmt das noch?", "Länger nicht aktualisiert, könnte veraltet sein.", stand.faellig.map((n) => fall(n, knopf("Stimmt noch", erledigen("bestaetigen", n, {}, "Als aktuell bestätigt."), "du"), el("a", { class: "knopf", href: wegZu(n.pfad) }, "Ansehen"), knopf("Ins Archiv", archivieren(n))))],
     ["Kann das weg?", "Langzeitnotizen, die seit Jahren niemand geöffnet hat. Von allein wird hier nichts gelöscht.", stand.nachfragen.map((n) => fall(n, knopf("Behalten", erledigen("behalten", n, { dauerhaft: true }, "Bleibt."), "du"),
       n.zustand === "archiviert" ? knopf("Löschen", erledigen("loeschen", n, {}, "Gelöscht."), "weg") : knopf("Ins Archiv", archivieren(n))))],
+    ["Das wusste BobNet nicht", "Danach haben deine KIs vergeblich gesucht. Trag die Antwort ein, dann wissen es ab jetzt alle. Du musst aber nicht: Was liegen bleibt, verschwindet nach einiger Zeit von selbst.", luecken.map(luecke)],
   ].filter((t) => t[2].length);
   return [titelzeile("Zu klären", teile.length ? "Hier brauchen deine KIs ein Wort von dir." : ""), teile.length ? teile.map(([t, x, f]) => el("section", { class: "abschnitt" }, el("h2", {}, t), el("p", { class: "klein", style: "margin:-.5rem 0 .9rem" }, x), f)) : el("p", { class: "leer" }, "Alles geklärt. Wenn eine KI unsicher ist oder etwas verdächtig klingt, landet es hier.")];
 }

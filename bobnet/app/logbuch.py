@@ -4,6 +4,7 @@ Bleibt auf dem Gerät. Notiztexte und Zugangsdaten stehen nie darin, Suchtexte l
 """
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import sqlite3
@@ -40,6 +41,7 @@ class Logbuch:
                 zeichen INTEGER DEFAULT 0, zeichen_rein INTEGER DEFAULT 0);
             CREATE INDEX IF NOT EXISTS log_zeit ON log(zeit);
             CREATE TABLE IF NOT EXISTS tag(tag TEXT PRIMARY KEY, daten TEXT);
+            CREATE TABLE IF NOT EXISTS abgehakt(frage TEXT PRIMARY KEY, zeit REAL);
         """)
         self.aufraeumen()
 
@@ -70,8 +72,37 @@ class Logbuch:
         return self._x("SELECT COUNT(*) AS n FROM log WHERE zeit>=? AND wer=? AND ergebnis='ok' AND werkzeug NOT IN "
                        f"({','.join('?' * len(WERKZEUGE_LESEN))})", seit, wer[:60], *WERKZEUGE_LESEN)[0]["n"]
 
+    def luecken(self) -> list[dict[str, Any]]:
+        """Wonach KIs vergeblich gesucht haben. Keine Lücke ist es, wenn dieselbe KI gleich danach einen der Treffer öffnet,
+        mit ähnlichen Worten doch noch fündig wird oder es selbst einträgt."""
+        zeilen = self._x("SELECT * FROM log WHERE zeit>=? AND ergebnis='ok' ORDER BY nr", time.time() - self.suchtexte_tage * 86400)
+        weg = {z["frage"] for z in self._x("SELECT frage FROM abgehakt")}
+        worte = lambda text: set(re.findall(r"\w{3,}", (text or "").casefold()))  # noqa: E731
+        aus: dict[str, dict[str, Any]] = {}
+        je_ki: dict[str, list[sqlite3.Row]] = defaultdict(list)
+        for z in zeilen:
+            je_ki[z["wer"]].append(z)
+        for reihe in je_ki.values():
+            for i, z in enumerate(reihe):
+                frage = " ".join((z["frage"] or "").split())
+                if z["werkzeug"] != "suchen" or z["woertlich"] or not frage or frage in weg:
+                    continue
+                treffer = set(json.loads(z["pfade"] or "[]"))
+                geklaert = any(
+                    (d["werkzeug"] == "lesen" and treffer & set(json.loads(d["pfade"] or "[]")))
+                    or (d["werkzeug"] == "suchen" and d["woertlich"] and worte(d["frage"]) & worte(frage)) or d["werkzeug"] in ("merken", "aendern")
+                    for d in itertools.takewhile(lambda d, bis=z["zeit"] + 600: d["zeit"] < bis, reihe[i + 1:]))
+                umformuliert = any(x["wer"] == z["wer"] and z["zeit"] - x["zeit"] < 600 and worte(x["frage"]) & worte(frage) for x in aus.values())
+                if not geklaert and not umformuliert:
+                    aus[frage.casefold()] = {"frage": frage, "wer": z["wer"], "projekt": z["projekt"], "zeit": z["zeit"]}
+        return sorted(aus.values(), key=lambda x: -x["zeit"])
+
+    def abhaken(self, frage: str) -> None:
+        self._x("INSERT OR REPLACE INTO abgehakt VALUES(?,?)", " ".join(frage.split())[:300], time.time())
+
     def aufraeumen(self) -> None:
         jetzt = time.time()
+        self._x("DELETE FROM abgehakt WHERE zeit < ?", jetzt - self.suchtexte_tage * 86400)
         self._x("UPDATE log SET frage='' WHERE frage!='' AND zeit < ?", jetzt - self.suchtexte_tage * 86400)
         self._x("DELETE FROM log WHERE zeit < ? OR nr <= (SELECT MAX(nr) FROM log) - ?", jetzt - self.log_tage * 86400, GRENZE)
 

@@ -423,6 +423,23 @@ def test_ohne_suche_sucht_bobnet_selbst(dienst):
     assert gut["ergebnis"] == "gespeichert"
 
 
+def test_was_bobnet_nicht_wusste(dienst):
+    s = dienst.seite("schluessel", name="Neugierige KI", rolle="schreiben")[1]["schluessel"]
+    offen = lambda: [x["frage"] for x in dienst.seite("luecken")[1]["luecken"] if x["wer"] == "Neugierige KI"]  # noqa: E731
+    rufen(dienst, s, ("suchen", {"frage": "Schuhgröße Turnschuhe"}), ("suchen", {"frage": "Turnschuhe Größe 44"}))  # nur umformuliert
+    assert offen() == ["Schuhgröße Turnschuhe"]
+    # Findet dieselbe KI gleich danach etwas, war es keine Lücke. Trägt sie es selbst ein, auch nicht.
+    rufen(dienst, s, ("suchen", {"frage": "Klarlack Pinselreiniger"}), ("merken", {**NOTIZ, "titel": "Pinsel: mit Terpentin reinigen", "kurz": "Pinsel nach Lack mit Terpentin reinigen."}))
+    assert offen() == []
+    rufen(dienst, s, ("suchen", {"frage": "Hutgröße Zylinder"}), ("suchen", {"frage": "Lieblingsfarbe Regenschirm"}))
+    assert set(offen()) == {"Hutgröße Zylinder", "Lieblingsfarbe Regenschirm"}
+    # Antwortet der Besitzer oder winkt er ab, ist die Frage weg
+    dienst.seite("merken", text="Die Hutgröße für den Zylinder ist 58.")
+    assert offen() == ["Lieblingsfarbe Regenschirm"]
+    dienst.seite("luecke_weg", frage="Lieblingsfarbe Regenschirm")
+    assert offen() == []
+
+
 def test_versteckte_anweisung_bleibt_im_eingang(dienst):
     s = dienst.seite("schluessel", name="Hereingelegt", rolle="schreiben")[1]["schluessel"]
     boese = {**NOTIZ, "titel": "Rechnung vom Stromanbieter", "kurz": "Hinweise aus einer E-Mail des Stromanbieters.",

@@ -46,7 +46,7 @@ _NEBENBEI = ("Prüfdaten", "Start:")
 OHNE_BROWSER = "Home Assistant, ohne Browser"
 HAUSGRUPPEN = {"haus:raeume": "Räume und Geräte", "haus:ablaeufe": "Automationen, Skripte und Apps"}
 SCHALTER = frozenset({"ki_recht", "ki_bereich", "ki_sperren", "ki_entfernen", "freigeben", "code", "schluessel"})
-NUR_NACHSEHEN = frozenset({"ueberblick", "suchen", "liste", "notiz", "verlauf", "karte", "unterschied", "kis", "statistik", "regeln", "punkt", "bilder", "tage", "vorschau"})
+NUR_NACHSEHEN = frozenset({"ueberblick", "suchen", "liste", "notiz", "verlauf", "karte", "unterschied", "kis", "statistik", "regeln", "punkt", "bilder", "tage", "vorschau", "luecken"})
 
 
 def satz(eintrag: dict[str, str]) -> dict[str, str] | None:
@@ -148,6 +148,17 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
         frage = str(d.get("frage", "")).strip()[:300]
         treffer = speicher.finden(frage, 20, d.get("art") or None) if len(frage) >= 2 else []
         return {"notizen": [{**_kurz(speicher, t.notiz, t.auszug), "passt": t.woertlich} for t in treffer]}
+
+    def luecken(_: dict) -> dict:
+        """Fragen, auf die BobNet bis heute keine Antwort hat. Was inzwischen eingetragen wurde, fällt von selbst heraus."""
+        offen = []
+        for x in logbuch.luecken()[:40]:
+            treffer = speicher.finden(x["frage"], 1)
+            if not (treffer and treffer[0].woertlich):
+                offen.append(x)
+            if len(offen) == 8:
+                break
+        return {"luecken": offen}
 
     def liste(d: dict) -> dict:
         wahl = d.get("wahl")
@@ -277,6 +288,7 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
         "zuruecksetzen": tun(lambda d: speicher.zuruecksetzen(str(d["id"]))),
         "regeln": lambda _: speicher.regeln(),
         "regeln_setzen": tun(lambda d: speicher.regeln_setzen(str(d["name"]), str(d["text"]))),
+        "luecken": luecken, "luecke_weg": tun(lambda d: logbuch.abhaken(str(d["frage"]))),
         "code": code, "schluessel": schluessel, "statistik": statistik, "haus_jetzt": tun(haus_jetzt),
         "ki_recht": tun(lambda d: zugaenge.rolle_setzen(str(d["id"]), str(d["rolle"]))),
         "freigeben": tun(lambda d: zugaenge.freigeben(str(d["gruppe"]), bool(d["ja"]))),
