@@ -220,7 +220,8 @@ def test_weitere_dienste_mit_kopplungscode(dienst, name, rueckweg):
     code = dienst.seite("code", rolle="lesen")[1]["code"]
     token, _, _ = anmelden(dienst, rueckweg, code, name)
     assert token.status_code == 200
-    assert rufen(dienst, token.json()["access_token"])[0] == ["lesen", "start", "suchen"]
+    werkzeuge, abgelehnt = rufen(dienst, token.json()["access_token"], ("merken", NOTIZ), beginnen=False)
+    assert werkzeuge == ["aendern", "bild_anhaengen", "lesen", "merken", "start", "suchen"] and "kein Recht" in abgelehnt
     ki = next(k for k in dienst.seite("kis")[1]["kis"] if k["name"] == name and k["art"] == "oauth")
     assert ki["rolle"] == "lesen"
     dienst.seite("ki_entfernen", id=ki["id"])
@@ -462,7 +463,10 @@ def test_neue_ki_beginnt_klein(dienst):
     # Code eigentlich für Claude, Grok löst ihn ein: bekommt trotzdem nur das Kleinste
     token = anmelden(dienst, "https://grok.com/connectors/callback", dienst.seite("code", rolle="schreiben")[1]["code"], "Grok")[0].json()["access_token"]
     ki = next(k for k in dienst.seite("kis")[1]["kis"] if k["name"] == "Grok")
-    assert (ki["rolle"], ki["bereich"]) == ("lesen", "technik") and rufen(dienst, token)[0] == ["lesen", "start", "suchen"]
+    assert (ki["rolle"], ki["bereich"]) == ("lesen", "technik")
+    # Sie kennt die Werkzeuge zum Schreiben schon, darf aber nichts damit. Erlaubt es der Besitzer, muss sie sich nicht neu verbinden.
+    werkzeuge, start, abgelehnt = rufen(dienst, token, ("start", {}), ("merken", NOTIZ))
+    assert werkzeuge == ["aendern", "bild_anhaengen", "lesen", "merken", "start", "suchen"] and "nur lesen" in start["dein_recht"] and "kein Recht" in abgelehnt
     dienst.seite("ki_entfernen", id=ki["id"])
 
     code = dienst.seite("code", rolle="schreiben", bereich="technik", andere=True)[1]["code"]

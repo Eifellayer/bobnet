@@ -663,6 +663,10 @@ def test_aendernde_verben(sp):
     merken(sp, titel="Termine verlängern", kurz="Verlängert die Termine jede Woche.", inhalt="Läuft sonntags.")
     treffer = sp.finden("Was isst man hier gern?")
     assert [(t.notiz.titel, t.woertlich) for t in treffer][0] == ("Essen: Vorlieben und Marken", True) and not any(t.woertlich for t in treffer[1:])
+    # „essen“ steckt auch in „vergessen“ und „messen“, das belegt nichts
+    merken(sp, titel="PrivaZer löscht Anmeldungen", kurz="Nach dem Putzen sind alle Anmeldungen vergessen.", inhalt="Vor dem Messen der Zeit ausschalten.")
+    for frage in ("Was isst man hier gern?", "Essen", "essen"):
+        assert [t.notiz.titel for t in sp.finden(frage) if t.woertlich] == ["Essen: Vorlieben und Marken"], frage
 
 
 def test_verbleib_und_projektname(sp):
@@ -678,3 +682,17 @@ def test_verbleib_und_projektname(sp):
     wieder = sp.zurueckholen(ziel)
     assert sp.lesen(wieder).titel == "Fritzbox: alles zusammen" and sp.finden("Fritzbox")[0].notiz.pfad == wieder
     assert sp.nach_titel("fritzbox: ALLES zusammen").pfad == wieder and sp.nach_titel("gibt es nicht") is None
+
+
+def test_lange_reihe_zuruecknehmen(sp):
+    """Eine lange Reihe geht in einem Rutsch heraus. Nur die eine Notiz, an der danach jemand weiterschrieb, bleibt stehen."""
+    reihe = [merken(sp, titel=f"Größe {w}", ki="Grok", trotzdem_neu=True)[0] for w in ("Übertopf", "Eimer", "Zelt", "Ärmel", "Koffer", "Teppich", "Fliese")]
+    sp.ergaenzen(reihe[3].pfad, reihe[3].version, "Das stimmt so nicht ganz.", "Nachgemessen am 24.12.2026", "Claude")
+    merken(sp, titel="Danach von Grok: Gießkanne", ki="Grok")
+    schau = sp.ruecknahme_ansehen("Grok")
+    assert schau["anzahl"] == 7 and len(schau["offen"]) == 1 and "Ärmel" in schau["offen"][0]["was"]
+    assert {n["titel"] for n in schau["notizen"]} == {"Größe Übertopf", "Größe Eimer", "Größe Zelt", "Größe Koffer", "Größe Teppich", "Größe Fliese", "Danach von Grok: Gießkanne"}
+    assert sp.zuruecknehmen(schau["marke"], "Grok") == {"anzahl": 7, "offen": 1}
+    assert [n.titel for n in sp.alle()] == ["Größe Ärmel"] and "nicht ganz" in sp.alle()[0].inhalt
+    sp.rueckgaengig(sp.aenderungen(1)[0]["id"])
+    assert len(sp.alle()) == 8

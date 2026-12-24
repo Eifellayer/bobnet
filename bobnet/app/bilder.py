@@ -126,8 +126,9 @@ class Bilder:
             if pfad.stem not in gebraucht and pfad.stat().st_mtime < grenze:
                 pfad.unlink()
                 zahl += 1
-        for rest in self.ordner.glob("*.tmp") if self.ordner.is_dir() else ():
-            rest.unlink(missing_ok=True)
+        with self._sperre:  # sonst träfe es ein Bild, das gerade geschrieben wird
+            for rest in self.ordner.glob("*.tmp") if self.ordner.is_dir() else ():
+                rest.unlink(missing_ok=True)
         return zahl
 
 

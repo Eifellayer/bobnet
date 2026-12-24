@@ -67,6 +67,7 @@ _STOPP = set("der die das den dem des ein eine einer eines einem einen und oder 
 # Tätigkeitswörter, deren Stamm sich so ändert, dass der Wortvergleich sie sonst nicht wiederfindet.
 _FORMEN = {"isst": "essen", "faehrt": "fahren", "schlaeft": "schlafen", "laeuft": "laufen", "laedt": "laden", "waescht": "waschen",
            "traegt": "tragen", "liest": "lesen", "trinkt": "trinken", "heisst": "heissen", "haelt": "halten", "faellt": "fallen"}
+_TATEN = {"essen", "fahr", "schlaf", "lauf", "laden", "wasch", "trag", "lesen", "trink", "heiss", "halt", "fall", "messen"}
 
 # Sagen in einem Speicher über ein Zuhause nichts darüber, ob eine Notiz die Frage beantwortet.
 _ALLERWELT = {"haus", "wohnung", "zuhaus", "info", "infos", "frag", "thema", "problem"}
@@ -512,9 +513,12 @@ class Speicher:
             fehlt = math.log(1 + 2 * len(notizen))  # steht das Wort nirgends, fehlt vermutlich auch die Antwort
             wert = 0.0 if allerwelt else (selten if funde else fehlt) * (1 if haupt[wort] or not any(haupt.values()) else 0.35)
             noetig += wert
+            # Kurze Tätigkeitswörter stecken in ganz anderen Wörtern: „essen“ in „vergessen“. Als Beleg zählen sie nur am Wortanfang.
+            nur_vorn = len(wort) <= 6 and wort[0] != " " and (wort in _TATEN or (not haupt[wort] and any(haupt.values())))
             for p, w in funde.items():
                 punkte[p] = punkte.get(p, 0) + w * selten
-                beleg[p] = beleg.get(p, 0) + wert
+                if not nur_vorn or any(f" {wort}" in teil for teil in notizen[p].falte):
+                    beleg[p] = beleg.get(p, 0) + wert
                 deckung[p] = deckung.get(p, 0) + selten * (1 if w > 1 else 0.5)  # nur im Text erwähnt zählt halb
         rang: dict[str, float] = {}
         for platz, p in enumerate(gefunden):
@@ -1133,57 +1137,89 @@ class Speicher:
 
     _VON_SELBST = ("Home Assistant", "Pflege", "BobNet")  # macht die App ohnehin gleich wieder
 
-    def _auswahl(self, wer: str = "", tag: str = "") -> list[tuple[str, str]]:
+    def _auswahl(self, wer: str = "", tag: str = "", kopf: str = "HEAD") -> list[tuple[str, str]]:
         """Kennung und Beschreibung aller Änderungen einer KI oder eines Tages, die neueste zuerst."""
         if tag and not als_datum(tag):
             raise Ablehnung("Das ist kein Tag.")
         if not wer and not tag:
             raise Ablehnung("Wähle einen Tag oder eine KI.")
-        zeilen = [z.split("\x1f") for z in self._git("log", "--date=format:%Y-%m-%d", "--format=%H%x1f%ad%x1f%an%x1f%s", pruefen=False).splitlines()]
+        zeilen = [z.split("\x1f") for z in self._git("log", "--date=format:%Y-%m-%d", "--format=%H%x1f%ad%x1f%an%x1f%s", kopf, pruefen=False).splitlines()]
         return [(k, was) for k, datum, von, was in (z for z in zeilen if len(z) == 4) if von not in self._VON_SELBST
                 and not was.startswith(("Start:", "Neue Regelfassung")) and (not wer or von == wer) and (not tag or datum == tag)]
 
-    def _ohne(self, kennungen: list[str]) -> tuple[str, list[str]]:
-        """Der Stand, der ohne diese Änderungen da wäre, und was sich nicht herausnehmen lässt. Ändert noch nichts."""
-        stand, baum, offen = "HEAD", self._git("rev-parse", "HEAD^{tree}").strip(), []
+    def _ohne(self, kennungen: list[str], kopf: str) -> tuple[str, list[str]]:
+        """Der Stand, der ohne diese Änderungen da wäre, und was sich nicht herausnehmen lässt. Ändert noch nichts.
+
+        Was im Verlauf direkt aufeinander folgt, geht in einem Schritt heraus. Nur wo es Streit gibt, weil jemand danach an derselben
+        Stelle weitergeschrieben hat, wird halbiert, bis die eine Änderung gefunden ist. Einzeln dauerte das bei 1000 Änderungen eine Minute."""
+        platz = {k: i for i, k in enumerate(self._git("rev-list", "--first-parent", kopf).split())}
+        stand, baum, offen = kopf, self._git("rev-parse", f"{kopf}^{{tree}}").strip(), []
+        laeufe: list[list[str]] = []
         for k in kennungen:
-            if not self._git("rev-parse", "-q", "--verify", f"{k}^", pruefen=False).strip():
+            if k not in platz or platz[k] == len(platz) - 1:  # der allererste Schritt hat nichts vor sich
                 continue
-            aus = self._git("merge-tree", "--write-tree", "--name-only", "--no-messages", f"--merge-base={k}", stand, f"{k}^", pruefen=False).splitlines()
-            # Steht mehr da als der neue Stand, gibt es Streit: Jemand hat danach an derselben Stelle weitergeschrieben.
+            if laeufe and platz[k] == platz[laeufe[-1][-1]] + 1:
+                laeufe[-1].append(k)
+            else:
+                laeufe.append([k])
+        while laeufe:
+            lauf = laeufe.pop(0)
+            aus = self._git("merge-tree", "--write-tree", "--name-only", "--no-messages", f"--merge-base={lauf[0]}", stand, f"{lauf[-1]}^", pruefen=False).splitlines()
+            # Steht mehr da als der neue Stand, gibt es Streit.
             if len(aus) == 1 and re.fullmatch(r"[0-9a-f]{40,64}", aus[0]):
                 if aus[0] != baum:
                     baum = aus[0]
-                    stand = self._git("commit-tree", baum, "-p", "HEAD", "-m", "Zwischenstand").strip()  # gehört zu keinem Zweig
+                    stand = self._git("commit-tree", baum, "-p", kopf, "-m", "Zwischenstand").strip()  # gehört zu keinem Zweig
+            elif len(lauf) == 1:
+                offen.append(lauf[0])
             else:
-                offen.append(k)
+                laeufe[:0] = [lauf[:len(lauf) // 2], lauf[len(lauf) // 2:]]
         return baum, offen
 
     def ruecknahme_ansehen(self, wer: str = "", tag: str = "") -> dict[str, Any]:
         """Vorschau: Welche Notizen verschwinden, kommen wieder oder bekommen ihren alten Text?"""
         with self.sperre:
             self._von_hand()
-            wahl = self._auswahl(wer, tag)
-            baum, offen = self._ohne([k for k, _ in wahl])
-            kopf, was = self._git("rev-parse", "HEAD").strip(), dict(wahl)
-            notizen = []
-            for zeile in self._git("diff", "--name-status", "-M", kopf, baum).splitlines():
-                art, *pfade = zeile.split("\t")
-                if pfade[-1].split("/", 1)[0] not in (*SUCHBAR, EINGANG, ARCHIV) and pfade[-1].split("/", 1)[0] != REGELN:
-                    continue
-                stand, pfad = (kopf, pfade[0]) if art == "D" else (baum, pfade[-1])
-                titel = Notiz(pfad, zerlegen(self._git("show", f"{stand}:{pfad}", pruefen=False))[0], "", "", heute()).titel
-                umzug = art[0] == "R" and pfade[0].split("/")[0] != pfade[1].split("/")[0]
-                notizen.append({"titel": titel, "pfad": pfade[0] if art != "A" else "", "was": "verschwindet" if art == "D" or (umzug and pfad.startswith(ARCHIV))
-                                else "kommt wieder" if art == "A" or (umzug and pfade[0].startswith(ARCHIV)) else "bekommt den Stand von vorher"})
+            kopf = self._git("rev-parse", "HEAD").strip()
+        # Ab hier wird nur im Verlauf gelesen. Die KIs können währenddessen weiterschreiben.
+        wahl = self._auswahl(wer, tag, kopf)
+        baum, offen = self._ohne([k for k, _ in wahl], kopf)
+        funde = []
+        for zeile in self._git("diff", "--name-status", "-M", "-l0", kopf, baum).splitlines():
+            art, *pfade = zeile.split("\t")
+            if pfade[-1].split("/", 1)[0] in (*SUCHBAR, EINGANG, ARCHIV, REGELN):
+                funde.append((art, pfade, f"{kopf}:{pfade[0]}" if art == "D" else f"{baum}:{pfade[-1]}"))
+        notizen = []
+        for (art, pfade, _), text in zip(funde, self._inhalte([f[2] for f in funde]), strict=True):
+            titel = Notiz(pfade[0] if art == "D" else pfade[-1], _glatt(zerlegen(text)[0]), "", "", heute()).titel
+            umzug = art[0] == "R" and pfade[0].split("/")[0] != pfade[1].split("/")[0]
+            notizen.append({"titel": titel, "pfad": pfade[0] if art != "A" else "", "was": "verschwindet" if art == "D" or (umzug and pfade[-1].startswith(ARCHIV))
+                            else "kommt wieder" if art == "A" or (umzug and pfade[0].startswith(ARCHIV)) else "bekommt den Stand von vorher"})
+        was = dict(wahl)
         return {"anzahl": len(wahl) - len(offen), "notizen": sorted(notizen, key=lambda n: (n["was"], n["titel"].lower()))[:300],
                 "offen": [{"id": k, "was": was[k]} for k in offen][:100], "marke": f"{kopf}:{baum}"}
 
+    def _inhalte(self, stellen: list[str]) -> list[str]:
+        """Viele Dateien aus dem Verlauf auf einmal. Einzeln gefragt dauert es bei Hunderten viel zu lange."""
+        if not stellen:
+            return []
+        roh = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(self.wurzel), "cat-file", "--batch"], input="\n".join(stellen).encode() + b"\n",
+                             env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": "/nonexistent"}, capture_output=True, timeout=60).stdout
+        aus, ort = [], 0
+        for _ in stellen:
+            ende = roh.index(b"\n", ort)
+            teile = roh[ort:ende].split()
+            laenge = int(teile[2]) if len(teile) == 3 and teile[1] == b"blob" else None
+            aus.append("" if laenge is None else roh[ende + 1:ende + 1 + laenge].decode("utf-8", "replace"))
+            ort = ende + 1 + (0 if laenge is None else laenge + 1)
+        return aus
+
     def zuruecknehmen(self, marke: str, wer: str = "", tag: str = "") -> dict[str, int]:
         """Führt aus, was die Vorschau gezeigt hat: als ein neuer Schritt im Verlauf, der sich selbst zurücknehmen lässt."""
+        schau = self.ruecknahme_ansehen(wer, tag)
         with self.sperre:
-            schau = self.ruecknahme_ansehen(wer, tag)
-            if schau["marke"] != marke:
+            self._von_hand()
+            if schau["marke"] != marke or self._git("rev-parse", "HEAD").strip() != marke.split(":")[0]:
                 raise Ablehnung("Inzwischen hat sich etwas geändert. Sieh dir die Vorschau noch einmal an.")
             if not schau["notizen"]:
                 raise Ablehnung("Hier gibt es nichts mehr zurückzunehmen.")

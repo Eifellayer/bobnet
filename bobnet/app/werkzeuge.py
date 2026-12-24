@@ -59,6 +59,8 @@ RECHTE = {"start": 0, "suchen": 0, "lesen": 0, "merken": 1, "aendern": 2, "bild_
 NUR_MIT_ALLEM = ("projekt_melden", "verwalten")  # nichts für KIs, die nur Technik sehen
 VERWALTEN_LESEND = ("liste", "dubletten", "veraltete", "auswertung")
 STUFE = {"lesen": 0, "eingang": 1, "schreiben": 2}
+DEIN_RECHT = {"lesen": "nur lesen, Eintragen hat der Besitzer dir nicht erlaubt", "eingang": "lesen und vorschlagen, der Besitzer gibt frei",
+              "schreiben": "lesen und schreiben"}
 
 KURZANLEITUNG = """BobNet, der gemeinsame Langzeitspeicher mehrerer KIs.
 Lies den Blog, heißt: Geht es um den Besitzer, sein Haus, seine Geräte oder Projekte, sieh zuerst hier nach. Bei Allgemeinwissen nicht.
@@ -79,12 +81,14 @@ class Pflichtschritte:
 
     def gestartet(self, zugang: Zugang, projekt: str) -> bool:
         """„start“ gilt einen Tag lang für das Projekt, das dabei genannt wurde. Neue Regeln muss jede KI neu lesen."""
-        try:
-            regeln = (self.speicher.wurzel / REGELN / "Regeln.md").stat().st_mtime
-        except OSError:
-            regeln = 0.0
-        projekte = {falten(p) for p in self.logbuch.starts(zugang.name, max(time.time() - START_GILT_S, regeln))}
+        projekte = {falten(p) for p in self.logbuch.starts(zugang.name, max(time.time() - START_GILT_S, self.regeln_von()))}
         return bool(projekte) and (not projekt.strip() or falten("") in projekte or falten(projekt) in projekte)
+
+    def regeln_von(self) -> float:
+        try:
+            return (self.speicher.wurzel / REGELN / "Regeln.md").stat().st_mtime
+        except OSError:
+            return 0.0
 
     def suche_merken(self, zugang: Zugang, frage: str) -> None:
         self._gesucht[zugang.id].append((time.time(), frozenset(suchworte(frage))))
@@ -141,7 +145,7 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
         return None
 
     def einstieg(zugang: Zugang) -> dict[str, Any]:
-        daten: dict[str, Any] = {"regeln": _regeltext(speicher, "Regeln.md")[:3200], "dein_recht": zugang.rolle}
+        daten: dict[str, Any] = {"regeln": _regeltext(speicher, "Regeln.md")[:3200], "dein_recht": DEIN_RECHT[zugang.rolle]}
         if sehen := sicht(zugang):
             return {**daten, "notizen": sum(map(sehen, speicher.alle())), "aus_home_assistant": sum(map(sehen, speicher.alle(HAUS))),
                     "hinweis": "Du siehst nur Technik, die der Besitzer für dich ausgewählt hat. Fehlt etwas, sag, dass du es nicht sehen kannst. "
@@ -161,7 +165,10 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
     class Rechte(Middleware):
         async def on_list_tools(self, context: Any, call_next: Callable) -> Any:
             zugang = ich()
-            return [t for t in await call_next(context) if darf(zugang, t.name)]
+            # KIs im Internet merken sich diese Liste beim Verbinden. Sie sehen die Werkzeuge zum Schreiben deshalb immer, auch wenn der
+            # Aufruf noch abgelehnt wird. Sonst müssten sie sich neu verbinden, sobald der Besitzer mehr erlaubt.
+            immer = ("merken", "aendern", "bild_anhaengen") if zugang.art == "oauth" else ()
+            return [t for t in await call_next(context) if darf(zugang, t.name) or t.name in immer]
 
         async def on_call_tool(self, context: Any, call_next: Callable) -> Any:
             zugang, name = ich(), context.message.name
@@ -180,14 +187,15 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
                 werte.pop("projekt", None)  # Nehmen fast alle Werkzeuge an, dieses nicht. Kein Grund für eine Absage.
             if not darf(zugang, name):
                 festhalten(ergebnis="abgelehnt", grund="kein Recht dafür")
-                raise ToolError("Dafür hat dieser Zugang kein Recht. Der Besitzer kann es in Home Assistant ändern.")
+                raise ToolError("Dafür hat dieser Zugang kein Recht, es wurde nichts geändert. Der Besitzer kann es auf der BobNet-Seite unter „KIs“ "
+                                "erlauben. Danach klappt derselbe Aufruf, ohne neu zu verbinden.")
             zugaenge.benutzt(zugang.id)
             if grund := vorbedingungen(zugang, name, werte):
                 meldung = grund
                 if grund == OHNE_START:
                     # Nicht nur abweisen: Der Einstieg kommt gleich mit. So genügt ein zweiter Versuch, und keine KI läuft im Kreis.
                     meldung = "Es wurde noch nichts gespeichert, weil du „start“ ausgelassen hast. "
-                    meldung += "Schick denselben Aufruf gleich noch einmal." if logbuch.eben_belehrt(zugang.name) else (
+                    meldung += "Schick denselben Aufruf gleich noch einmal." if logbuch.eben_belehrt(zugang.name, pflicht.regeln_von()) else (
                         "Das hier hätte „start“ dir gezeigt, lies es jetzt:\n" + json.dumps(await tun(lambda: einstieg(zugang)), ensure_ascii=False)
                         + "\nPasst dein Eintrag dazu? Dann schick denselben Aufruf noch einmal.")
                 festhalten(ergebnis="abgelehnt", grund=grund, zeichen=len(meldung))

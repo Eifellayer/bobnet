@@ -63,9 +63,9 @@ class Logbuch:
         return {z["projekt"] for z in self._x("SELECT DISTINCT projekt FROM log WHERE zeit>=? AND wer=? AND ((werkzeug='start' AND ergebnis='ok') OR (grund=? AND zeit<=?))",
                                               seit, wer[:60], OHNE_START, time.time() - ATEMZUG_S)}
 
-    def eben_belehrt(self, wer: str) -> bool:
+    def eben_belehrt(self, wer: str, seit: float) -> bool:
         """Hat dieser Zugang die Regeln gerade erst mit einer Absage bekommen? Dann nicht noch einmal schicken, das kostet nur Text."""
-        return bool(self._x("SELECT 1 FROM log WHERE zeit>=? AND wer=? AND grund=? LIMIT 1", time.time() - 600, wer[:60], OHNE_START))
+        return bool(self._x("SELECT 1 FROM log WHERE zeit>=? AND wer=? AND grund=? LIMIT 1", max(seit, time.time() - 600), wer[:60], OHNE_START))
 
     def geschrieben(self, wer: str, seit: float) -> int:
         """Gelungene Schreibzugriffe, für die Obergrenze je Stunde."""

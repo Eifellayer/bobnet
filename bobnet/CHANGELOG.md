@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.2.3
+
+- Erlaubst du einer KI später mehr, muss sie sich nicht mehr neu verbinden. Bereits verbundene KIs holen sich die neue Liste beim nächsten Verbinden.
+- „Alles von einer KI zurücknehmen“ geht auch bei Hunderten Einträgen in Sekunden statt in einer Minute, und die KIs können währenddessen weiterarbeiten.
+- „passt“ fällt nicht mehr auf Wörter herein, die in anderen stecken: „essen“ in „vergessen“.
+
 ## 0.2.2
 
 - Seite „KIs“ aufgeräumt: ein Satz je KI, Rechte erst nach „Ändern“. Sieht eine fremde KI noch nichts, steht es direkt dabei.
