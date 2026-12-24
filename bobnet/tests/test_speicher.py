@@ -85,7 +85,7 @@ def test_pfade_sind_dicht(sp):
         with pytest.raises(Ablehnung):
             sp.lesen(pfad)
     regel = sp.lesen("00-Regeln/Regeln.md")
-    for tat in (lambda: sp.ergaenzen(regel.pfad, regel.version, "neu", "Quelle x", "KI"),
+    for tat in (lambda: sp.ergaenzen(regel.pfad, "neu", "Quelle x", "KI"),
                 lambda: sp.archivieren(regel.pfad, regel.version, "weg damit", "KI"),
                 lambda: sp.ersetzen(regel.pfad, regel.version, "neu " * 500, "kurz und gut", "Quelle x", "KI")):
         with pytest.raises(Ablehnung):
@@ -94,10 +94,13 @@ def test_pfade_sind_dicht(sp):
 
 def test_aendern_mit_version(sp):
     n, _ = merken(sp)
-    neu = sp.ergaenzen(n.pfad, n.version, "Gewartet im Dezember.", "Rechnung 12/2026", "ChatGPT")
-    with pytest.raises(Ablehnung, match="inzwischen geändert"):
-        sp.ergaenzen(n.pfad, n.version, "Zweiter", "Rechnung 12/2026", "Claude")
+    neu = sp.ergaenzen(n.pfad, "Gewartet im Dezember.", "Rechnung 12/2026", "ChatGPT")
     assert "ChatGPT" in neu.inhalt and neu.kopf["ki"] == "ChatGPT"
+    # Anhängen geht immer, Ersetzen nur vom neuesten Stand aus
+    with pytest.raises(Ablehnung, match="inzwischen geändert"):
+        sp.ersetzen(n.pfad, n.version, "Die Wärmepumpe steht jetzt im Schuppen.", "Neue Kurzfassung.", "Rechnung 12/2026", "Claude")
+    neu = sp.ergaenzen(n.pfad, "Zweiter Absatz.", "Rechnung 12/2026", "Claude")
+    assert "Gewartet im Dezember." in neu.inhalt and "Zweiter Absatz." in neu.inhalt
     lang = sp.ersetzen(n.pfad, neu.version, "Viel Text. " * 40, "Neue Kurzfassung.", "Handbuch", "Claude")
     with pytest.raises(Ablehnung, match="weniger als halb"):
         sp.ersetzen(n.pfad, lang.version, "Nur kurz.", "Neue Kurzfassung.", "Handbuch", "Claude")
@@ -113,13 +116,8 @@ def test_gleichzeitig_schreiben(sp):
         try:
             for i in range(5):
                 merken(sp, titel=f"Projekt {nr} Eintrag {i} {'abcdefghij'[nr] * 12}{i * 7}", trotzdem_neu=True, projekt=f"P{nr}")
-            while True:
-                try:
-                    sp.ergaenzen(ziel.pfad, sp.lesen(ziel.pfad).version, f"Beitrag von {nr}.", "Testlauf", f"KI{nr}")
-                    ok.append(nr)
-                    break
-                except Ablehnung as f:
-                    assert "inzwischen" in str(f)
+            sp.ergaenzen(ziel.pfad, f"Beitrag von {nr}.", "Testlauf", f"KI{nr}")
+            ok.append(nr)
         except Exception as f:  # noqa: BLE001
             fehler.append(repr(f))
 
@@ -359,7 +357,7 @@ def test_lesen_wie_im_lexikon(sp):
     assert [n.pfad for n in sp.erwaehnt_in(f)] == [e.pfad]
     merken(sp, titel="Katzenklappe: Fehler im Winter", inhalt="Sie friert fest.")
     assert {x["text"]: x for x in sp.textlinks(e)}["Katzenklappe"] == {"text": "Katzenklappe", "thema": "Katzenklappe"}
-    n = sp.ergaenzen(k.pfad, k.version, "Akku hält drei Monate.", "Eigene Messung", "ChatGPT")
+    n = sp.ergaenzen(k.pfad, "Akku hält drei Monate.", "Eigene Messung", "ChatGPT")
     sp.umordnen(n.pfad, n.version, "Claude", titel="Katzenklappe: Akku wechseln")
     verlauf = sp.aenderungen(10, "03-Wissen/katzenklappe-akku-wechseln.md")
     assert [v["wer"] for v in verlauf] == ["Claude", "ChatGPT", "Claude"]
@@ -438,7 +436,7 @@ def test_alles_von_einer_ki_zuruecknehmen(sp):
     b, _ = merken(sp, titel="Rauchmelder in der Küche", ki="Claude")
     vorher = _alles(sp)
     merken(sp, titel="Kritzelei von Grok", ki="Grok")
-    sp.ergaenzen(a.pfad, a.version, "Grok war hier.", "Gespräch heute", "Grok")
+    sp.ergaenzen(a.pfad, "Grok war hier.", "Gespräch heute", "Grok")
     neu, _ = merken(sp, titel="Rauchmelder überall", ki="Grok", ersetzt=[b.pfad])
     n = sp.lesen(neu.pfad)
     sp.archivieren(sp.umordnen(n.pfad, n.version, "Grok", titel="Rauchmelder umbenannt").pfad, sp.lesen("03-Wissen/rauchmelder-umbenannt.md").version, "nur so gekritzelt", "Grok")
@@ -490,7 +488,7 @@ def test_einen_tag_zuruecknehmen(sp, monkeypatch):
     monkeypatch.setattr(Speicher, "_git", echt)
     an("2026-12-21")
     merken(sp, titel="Erster Eintrag am Einundzwanzigsten")
-    sp.ergaenzen(a.pfad, sp.lesen(a.pfad).version, "Nachtrag vom 21.", "Gespräch heute", "ChatGPT")
+    sp.ergaenzen(a.pfad, "Nachtrag vom 21.", "Gespräch heute", "ChatGPT")
     monkeypatch.setattr(Speicher, "_git", echt)
     merken(sp, titel="Heutiger Eintrag von eben")
     assert [t["tag"] for t in sp.tage()][-2:] == ["2026-12-21", "2026-12-20"] and sp.tage()[-2]["je"] == {"Claude": 1, "ChatGPT": 1}
@@ -705,7 +703,7 @@ def test_verbleib_und_projektname(sp):
 def test_lange_reihe_zuruecknehmen(sp):
     """Eine lange Reihe geht in einem Rutsch heraus. Nur die eine Notiz, an der danach jemand weiterschrieb, bleibt stehen."""
     reihe = [merken(sp, titel=f"Größe {w}", ki="Grok", trotzdem_neu=True)[0] for w in ("Übertopf", "Eimer", "Zelt", "Ärmel", "Koffer", "Teppich", "Fliese")]
-    sp.ergaenzen(reihe[3].pfad, reihe[3].version, "Das stimmt so nicht ganz.", "Nachgemessen am 24.12.2026", "Claude")
+    sp.ergaenzen(reihe[3].pfad, "Das stimmt so nicht ganz.", "Nachgemessen am 24.12.2026", "Claude")
     merken(sp, titel="Danach von Grok: Gießkanne", ki="Grok")
     schau = sp.ruecknahme_ansehen("Grok")
     assert schau["anzahl"] == 7 and len(schau["offen"]) == 1 and "Ärmel" in schau["offen"][0]["was"]

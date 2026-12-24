@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.2.6
+
+- Ergänzen klappt jetzt auch, wenn eine andere KI die Notiz gerade geändert hat. Doppeltes wird erkannt und nicht noch einmal angehängt.
+- Jede Absage beginnt mit „NICHT gespeichert“. Versucht es die KI danach nicht noch einmal, erinnert BobNet sie beim nächsten Suchen oder Lesen daran.
+
 ## 0.2.5
 
 - Regel 22: Nennt der Besitzer etwas, das länger gilt, trägt die KI es gleich ein und sagt es ihm. Die Kurzregeln sind knapper, das Wichtigste steht vorn.

@@ -407,6 +407,31 @@ def test_erinnert_im_passenden_moment(dienst):
     assert treue["Leser"] == {"eintraege": 0, "mit_regeln": 0, "neue": 0, "mit_suche": 0, "verboten": 0, "gespraeche": 1, "nur_nachgesehen": 1}
 
 
+def test_abgelehntes_geht_nicht_unter(dienst):
+    """So ging es einmal schief: Eine andere KI hatte die Notiz kurz vorher geändert, die Ergänzung wurde abgelehnt und nie nachgeholt."""
+    eine, andere = (dienst.seite("schluessel", name=n, rolle="schreiben")[1]["schluessel"] for n in ("Eine", "Andere"))
+    pc = {**NOTIZ, "titel": "Gaming-Rechner: Ausstattung", "kurz": "Rechner mit acht Kernen.", "inhalt": "Prozessor mit acht Kernen.", "projekt": "PC"}
+    _, _, n = rufen(dienst, eine, ("suchen", {"frage": "Rechner Ausstattung", "projekt": "PC"}), ("merken", pc))
+    werte = {"pfad": n["pfad"], "version": n["version"], "quelle": "Gespräch heute", "projekt": "PC"}
+    rufen(dienst, andere, ("aendern", {**werte, "modus": "ergaenzen", "text": "Kopfhörer mit Funk."}))
+    # Anhängen klappt trotz alter Version, und nichts geht verloren
+    _, angehaengt, doppelt, zeigt = rufen(dienst, eine, ("aendern", {**werte, "modus": "ergaenzen", "text": "Maus und Tastatur mit Kabel."}),
+                                          ("aendern", {**werte, "modus": "ergaenzen", "text": "Maus und Tastatur mit Kabel."}), ("lesen", {"pfad": n["pfad"], "projekt": "PC"}))
+    assert "Andere" in angehaengt["hinweis"] and doppelt["ergebnis"] == "unverändert" and "steht schon" in doppelt["bestaetigung"]
+    assert all(t in zeigt["inhalt"] for t in ("Kopfhörer mit Funk.", "Prozessor mit acht Kernen.")) and zeigt["inhalt"].count("Maus und Tastatur mit Kabel.") == 1
+    # Beim Ersetzen steht das Wichtigste vorn, und beim nächsten Lesen erinnert BobNet daran, höchstens zweimal
+    ersetzen = {**werte, "modus": "ersetzen", "text": "Prozessor mit zwölf Kernen, Maus und Tastatur mit Kabel, Kopfhörer mit Funk.", "kurz": "Rechner mit zwölf Kernen."}
+    lesen = ("lesen", {"pfad": n["pfad"], "projekt": "PC"})
+    _, nein, l1, l2, l3 = rufen(dienst, eine, ("aendern", ersetzen), lesen, lesen, lesen)
+    assert "NICHT gespeichert. Die Notiz wurde inzwischen geändert" in nein and "NICHT gespeichert" not in l3.get("erinnerung", "")
+    assert all("„Gaming-Rechner: Ausstattung“" in x["erinnerung"] and "NICHT gespeichert" in x["erinnerung"] for x in (l1, l2))
+    _, gut, danach = rufen(dienst, eine, ("aendern", {**ersetzen, "version": l3["version"], "kuerzen": True}), lesen)
+    assert gut["ergebnis"] == "geändert" and "NICHT gespeichert" not in danach.get("erinnerung", "")
+    # Ein abgelehntes Passwort soll sie dagegen nicht noch einmal schicken
+    _, geheim, l4 = rufen(dienst, eine, ("aendern", {**werte, "modus": "ergaenzen", "text": "Das Passwort: Kx7#mQ2pLz9v"}), lesen)
+    assert geheim.startswith("FEHLER NICHT gespeichert. Abgelehnt:") and "NICHT gespeichert" not in l4.get("erinnerung", "")
+
+
 def test_regeltreue_und_wiederholte_luecke(tmp_path):
     from logbuch import OHNE_START, Logbuch
     log = Logbuch(tmp_path / "log.db")
@@ -441,7 +466,7 @@ def test_verwalten(dienst):
     assert any({p["pfad"] for p in paar} == {a["pfad"], b["pfad"]} for x in seiten for paar in x["paare"])
     assert u["ergebnis"] == "erledigt" and "unsinn" in f and "inzwischen geändert" in falsch
     neu = rufen(dienst, s, ("merken", {**NOTIZ, "titel": "Fritzbox 7590 im Flur", "kurz": "Fritzbox 7590 auf dem Schrank im Flur.", "ersetzt": [a["pfad"], b["pfad"]]}),
-                ("aendern", {"pfad": "03-Wissen/fritzbox-7590-im-flur.md", "version": "x", "modus": "ergaenzen", "text": "Neu", "quelle": "Gespräch"}))
+                ("aendern", {"pfad": "03-Wissen/fritzbox-7590-im-flur.md", "version": "x", "modus": "ersetzen", "text": "Der Router steht im Keller.", "kurz": "Router im Keller.", "quelle": "Gespräch"}))
     assert neu[1]["ergebnis"] == "gespeichert" and "inzwischen geändert" in neu[2]
 
 

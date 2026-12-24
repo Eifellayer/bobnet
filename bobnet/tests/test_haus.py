@@ -128,7 +128,7 @@ def test_lesen_und_uebernehmen(ha, tmp_path):
     assert t.notiz.kopf["ha_id"] == "automation.flur_an" and t.woertlich
     raum = next(n for n in sp.alle("06-Haus") if n.kopf["ha_id"] == "raum:flur")
     with pytest.raises(Ablehnung, match="automatisch aus Home Assistant"):
-        sp.ergaenzen(raum.pfad, raum.version, "Zusatz", "Quelle x", "Claude")
+        sp.ergaenzen(raum.pfad, "Zusatz", "Quelle x", "Claude")
     eigene, _ = sp.merken(titel="Flurlicht flackert manchmal", kurz="Das Flurlicht flackert bei wenig Helligkeit.", inhalt="Unter 10 Prozent flackert es.",
                           art="geraet", quelle="Gespräch heute", sicherheit="aussage", ki="Claude", gehoert_zu=[raum.pfad])
     # Raum umbenannt, Skript weg: eigene Notiz bleibt und zeigt auf den neuen Namen
