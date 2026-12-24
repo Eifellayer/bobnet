@@ -72,6 +72,10 @@ _TATEN = {"essen", "fahr", "schlaf", "lauf", "laden", "wasch", "trag", "lesen", 
 # Sagen in einem Speicher über ein Zuhause nichts darüber, ob eine Notiz die Frage beantwortet.
 _ALLERWELT = {"haus", "wohnung", "zuhaus", "info", "infos", "frag", "thema", "problem"}
 
+# Vorsilben und Endungen, die für sich genommen nichts bedeuten.
+_KEIN_TEIL = {"unter", "ueber", "hinter", "gegen", "wieder", "durch", "zusammen", "zwischen", "vorher", "nachher", "immer", "ander", "anders", "eigen",
+              "allgemein", "haupt", "neben", "voran", "zurueck", "heraus", "hinein", "daten", "liste", "nummer"}
+
 ABSCHNITT_WORTE = 110
 INZWISCHEN = "Die Notiz wurde inzwischen geändert. Lies sie neu. Fehlt deine Angabe dort, schick sie mit der neuen „version“ noch einmal."
 # Prüfsummen älterer Regelfassungen. Nur wer daran nichts geändert hat, bekommt mit einem Update die neue Fassung.
@@ -137,6 +141,17 @@ def _stammworte(frage: str) -> dict[str, bool]:
         w = w if len(w) >= 4 else f" {w} "
         worte[w] = worte.get(w, False) or wort[0].isupper() or any(z.isdigit() for z in wort)
     return dict(list(worte.items())[:12])
+
+
+def _wortteile(wort: str) -> list[list[str]]:
+    """Mögliche Anfänge und Enden eines zusammengesetzten Wortes, die längsten zuerst: „Strompreis“ findet so auch eine Notiz über „Strom“."""
+    laengen = range(len(wort) - 3, 4, -1) if wort.isalpha() else ()
+    return [[t for i in laengen if (t := teil(i)) not in _KEIN_TEIL] for teil in (lambda i: wort[:i], lambda i: wort[-i:])]
+
+
+def _als_wort(teil: str, falte: tuple[str, str, str]) -> float:
+    """Steht der Wortteil für sich allein in der Notiz, höchstens mit einer Endung? In Titel und Kurzfassung zählt das mehr."""
+    return next((w for text, w in zip(falte, (1.5, 1.5, 0.5)) if f" {teil}" in text and re.search(f" {teil}[a-z]{{0,2}} ", text)), 0.0)
 
 
 def suchworte(frage: str) -> list[str]:
@@ -510,6 +525,12 @@ class Speicher:
         for wort in worte:
             funde = {p: (3 if wort in t else 0) + (2 if wort in k else 0) + (1 if wort in i else 0)
                      for p, n in notizen.items() for t, k, i in (n.falte,) if wort in t or wort in k or wort in i}
+            ganz = bool(funde)
+            if not ganz and (haupt[wort] or not any(haupt.values())):  # Vielleicht steht nur ein Teil des Wortes in den Notizen
+                for enden in _wortteile(wort):
+                    stellen = next((s for t in enden if (s := {p: w for p, n in notizen.items() if (w := _als_wort(t, n.falte))})), {})
+                    if len(stellen) <= max(3, 0.1 * len(notizen)):
+                        funde = {p: funde.get(p, 0) + stellen.get(p, 0) for p in {**funde, **stellen}}
             selten = math.log(1 + len(notizen) / max(1, len(funde)))  # häufige Wörter sagen wenig aus
             gesamt += selten
             # Für „passt“ zählt, worum es geht: Der Name des Besitzers und Wörter aus fast jeder Notiz belegen nichts,
@@ -517,15 +538,15 @@ class Speicher:
             allerwelt = (wort.strip() in _ALLERWELT or any(wort.strip().startswith(b) for b in besitzer)
                          or (len(notizen) >= 20 and len(funde) > 0.3 * len(notizen)))
             fehlt = math.log(1 + 2 * len(notizen))  # steht das Wort nirgends, fehlt vermutlich auch die Antwort
-            wert = 0.0 if allerwelt else (selten if funde else fehlt) * (1 if haupt[wort] or not any(haupt.values()) else 0.35)
+            wert = 0.0 if allerwelt else (selten if ganz else fehlt) * (1 if haupt[wort] or not any(haupt.values()) else 0.35)
             noetig += wert
             # Kurze Tätigkeitswörter stecken in ganz anderen Wörtern: „essen“ in „vergessen“. Als Beleg zählen sie nur am Wortanfang.
             nur_vorn = len(wort) <= 6 and wort[0] != " " and (wort in _TATEN or (not haupt[wort] and any(haupt.values())))
             for p, w in funde.items():
                 punkte[p] = punkte.get(p, 0) + w * selten
-                if not nur_vorn or any(f" {wort}" in teil for teil in notizen[p].falte):
-                    beleg[p] = beleg.get(p, 0) + wert
-                deckung[p] = deckung.get(p, 0) + selten * (1 if w > 1 else 0.5)  # nur im Text erwähnt zählt halb
+                if not ganz or not nur_vorn or any(f" {wort}" in x for x in notizen[p].falte):
+                    beleg[p] = beleg.get(p, 0) + wert * (1 if ganz else 0.3)  # ein Wortteil allein belegt noch nichts
+                deckung[p] = deckung.get(p, 0) + selten * (1 if w > 1 else 0.5) * (1 if ganz else 0.5)  # nur im Text erwähnt zählt halb
         rang: dict[str, float] = {}
         for platz, p in enumerate(gefunden):
             rang[p] = 1 / (10 + platz)
@@ -765,6 +786,8 @@ class Speicher:
         self._text_ok(text, kurz, quelle)
         with self.sperre:
             n = self.lesen(pfad, AKTIV)
+            if kurz and falten(text) in falten(n.inhalt):
+                return self._aendern(pfad, n.version, ki, "Geändert", kurz=kurz)  # Der Text steht schon da, nur die Kurzfassung ist neu
             neu = f"{n.inhalt.rstrip()}\n\n{text}\n\n*Ergänzt am {heute():%d.%m.%Y} von {ki}, Quelle: {quelle}*"
             if len(neu) > MAX_INHALT * 1.5:
                 raise Ablehnung("Die Notiz wird zu lang. Fasse sie mit „ersetzen“ zusammen oder lege eine eigene Notiz an.")

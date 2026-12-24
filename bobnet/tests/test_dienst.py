@@ -330,7 +330,25 @@ def test_sparsam_mit_nutzungsvolumen(dienst):
     anleitung = KURZANLEITUNG + (APP / "vorlagen" / "Kurzregeln.md").read_text()
     menge = sum(len(t.model_dump_json(exclude_none=True)) for t in liste)
     print("Werkzeuge", menge, "Anleitung", len(anleitung), "Einstieg", len(json.dumps(start, ensure_ascii=False)))
-    assert menge < 8450 and len(anleitung) < 2000
+    assert menge < 8900 and len(anleitung) < 2000
+
+
+def test_bobnet_draengt_sich_rechtzeitig_auf(dienst):
+    """Vor dem ersten Aufruf sieht eine KI nur die Anleitung und oft bloß den Anfang der Beschreibungen. Der Anlass muss deshalb vorn stehen."""
+    schluessel = dienst.seite("schluessel", name="Neuling", rolle="schreiben")[1]["schluessel"]
+
+    async def verbinden(**art):
+        async with Client(dienst.mcp, auth=schluessel, **art) as c:
+            return c.instructions, {t.name: t for t in await c.list_tools()}
+    anleitung, liste = asyncio.run(verbinden())
+    assert "von dir aus" in anleitung[:140] and "„merken“" in anleitung[:600]
+    assert all("Besitzer" in liste[n].description[:60] for n in ("start", "suchen", "merken", "aendern"))
+    assert [n for n, t in liste.items() if (t.meta or {}).get("anthropic/alwaysLoad")] == ["start", "suchen"]
+    # Eine geänderte Kurzfassung der Regeln gilt gleich, nicht erst nach einem Neustart
+    vorher = dienst.seite("regeln")[1]["Kurzregeln"]
+    dienst.seite("regeln_setzen", name="Kurzregeln", text=vorher + "\n8. Probe: Diese Regel ist neu.\n")
+    assert all("Diese Regel ist neu" in asyncio.run(verbinden(**art))[0] for art in ({}, {"mode": "legacy"}))
+    dienst.seite("regeln_setzen", name="Kurzregeln", text=vorher)
 
 
 def test_ki_erfaehrt_was_zurueckgenommen_wurde(dienst):
@@ -418,6 +436,9 @@ def test_abgelehntes_geht_nicht_unter(dienst):
     _, angehaengt, doppelt, zeigt = rufen(dienst, eine, ("aendern", {**werte, "modus": "ergaenzen", "text": "Maus und Tastatur mit Kabel."}),
                                           ("aendern", {**werte, "modus": "ergaenzen", "text": "Maus und Tastatur mit Kabel."}), ("lesen", {"pfad": n["pfad"], "projekt": "PC"}))
     assert "Andere" in angehaengt["hinweis"] and doppelt["ergebnis"] == "unverändert" and "steht schon" in doppelt["bestaetigung"]
+    kurz = rufen(dienst, eine, ("aendern", {**werte, "modus": "ergaenzen", "text": "Maus und Tastatur mit Kabel.", "kurz": "Rechner mit acht Kernen, Maus und Tastatur mit Kabel."}),
+                 ("lesen", {"pfad": n["pfad"], "projekt": "PC"}))
+    assert kurz[1]["ergebnis"] == "geändert" and kurz[2]["kurz"].endswith("Tastatur mit Kabel.") and kurz[2]["inhalt"].count("Maus und Tastatur mit Kabel.") == 1
     assert all(t in zeigt["inhalt"] for t in ("Kopfhörer mit Funk.", "Prozessor mit acht Kernen.")) and zeigt["inhalt"].count("Maus und Tastatur mit Kabel.") == 1
     # Beim Ersetzen steht das Wichtigste vorn, und beim nächsten Lesen erinnert BobNet daran, höchstens zweimal
     ersetzen = {**werte, "modus": "ersetzen", "text": "Prozessor mit zwölf Kernen, Maus und Tastatur mit Kabel, Kopfhörer mit Funk.", "kurz": "Rechner mit zwölf Kernen."}
@@ -527,6 +548,19 @@ def test_formfehler_verstaendlich(dienst):
     assert "„art“ muss eins davon sein: 'vorliebe'" in falsch and "mindestens 2 Zeichen" in kurz and "pydantic" not in fehlt + falsch + kurz
     assert "anzahl" in liste
     assert not any(f["wer"] == "Tippfehler" for f in dienst.seite("statistik", stunden=1)[1]["fehler"])
+
+
+def test_projektname_sperrt_niemanden_aus(dienst):
+    """Ein kleines Claude nannte sein Projekt in 62 Zeichen. Weil das Protokoll bei 60 abschneidet, kam es nie über „start ausgelassen“ hinaus."""
+    s = dienst.seite("schluessel", name="Vielredner", rolle="schreiben")[1]["schluessel"]
+    lang = "Kochen: Abendessen für morgen, schnell, ohne Schweinefleisch, für zwei Personen"
+    notiz = {**NOTIZ, "titel": "Essen: kein Schweinefleisch", "kurz": "Schweinefleisch kommt nicht auf den Tisch.", "art": "vorliebe"}
+    gut = rufen(dienst, s, ("start", {"projekt": lang}), ("suchen", {"frage": "Schweinefleisch"}), ("merken", {**notiz, "projekt": lang}), beginnen=False)[3]
+    assert gut["ergebnis"] == "gespeichert"
+    # Kürzt sie den Namen danach ab, ist es immer noch dasselbe Projekt, ein anderes dagegen nicht
+    weiter = {"pfad": gut["pfad"], "version": gut["version"], "modus": "ergaenzen", "text": "Auch keine Salami.", "quelle": "Gespräch heute"}
+    kurz, fremd = rufen(dienst, s, ("aendern", {**weiter, "projekt": "Kochen"}), ("aendern", {**weiter, "text": "Auch kein Speck.", "projekt": "Garten"}), beginnen=False)[1:]
+    assert kurz["ergebnis"] == "geändert" and "„start“ ausgelassen" in fremd
 
 
 def test_neue_regeln_muss_jede_ki_neu_lesen(dienst):

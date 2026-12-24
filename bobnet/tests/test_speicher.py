@@ -221,6 +221,17 @@ def test_zustaendigkeit(sp):
         sp.projekt_melden("Aquarium", [], "x", "Claude")
 
 
+def test_zusammengesetzte_woerter(sp):
+    """Eine KI fragte nach „Strompreis Nachttarif“, in der Notiz stand „Strom“ und „nachts“, und sie meldete: nichts gespeichert."""
+    merken(sp, titel="Strom ab Januar", kurz="Tagsüber 31 Cent, nachts 24 Cent.", inhalt="So steht es auf der Rechnung.")
+    merken(sp, titel="Aquarium: Filter", kurz="Der Filter wird monatlich gespült.", inhalt="Unter der Abdeckung.")
+    for frage in ("Strompreis Nachttarif Stromkosten kWh Grundpreis Anbieter", "Nachtstrom", "Stromanbieter"):
+        treffer = sp.finden(frage)
+        assert treffer and treffer[0].notiz.titel == "Strom ab Januar" and not treffer[0].woertlich, frage
+    assert sp.finden("Strom nachts")[0].woertlich
+    assert not sp.finden("Unterhaltskosten") and not sp.finden("Schuhgröße")
+
+
 def test_dubletten_finden(sp):
     a, _ = merken(sp, titel="Router steht im Flur", kurz="Der Router Fritzbox 7590 steht im Flur auf dem Schrank.", projekt="Haushalt")
     b, _ = merken(sp, titel="Fritzbox 7590: Standort", kurz="Fritzbox 7590 steht im Flur, oben auf dem Schrank.", projekt="Dashboards")

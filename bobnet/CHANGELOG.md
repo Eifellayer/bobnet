@@ -1,5 +1,16 @@
 # Änderungen
 
+## 0.2.7
+
+- KIs rufen BobNet eher von selbst auf: In der Anleitung und in den Beschreibungen der Werkzeuge steht der Anlass jetzt in den ersten Worten.
+- „start“ und „suchen“ sind bei Claude sofort da. Bisher sah Claude je nach Umgebung nur Werkzeugnamen und übersah BobNet leicht.
+- Behoben: Nannte eine KI ihr Projekt mit mehr als 60 Zeichen, konnte sie nie etwas eintragen. Kürzt sie den Namen später ab, gilt es jetzt als dasselbe Projekt.
+- Die Suche erkennt zusammengesetzte Wörter: „Strompreis“ findet auch eine Notiz, in der nur „Strom“ steht. Sucht eine KI in der falschen Art, sieht BobNet auch in den anderen nach.
+- KIs sollen nur eintragen, was gesagt oder belegt ist, und nichts aus eigenem Wissen dazuschreiben.
+- Geänderte Kurzregeln gelten ab der nächsten Verbindung, nicht erst nach einem Neustart.
+- Wird eine Notiz mit einem Text ergänzt, der schon drinsteht, übernimmt BobNet trotzdem die neue Kurzfassung.
+- BobNet fordert eine KI nicht mehr auf, einen Text noch einmal zu schicken, der einen eigenen Eintrag des Besitzers ersetzt hätte.
+
 ## 0.2.6
 
 - Ergänzen klappt jetzt auch, wenn eine andere KI die Notiz gerade geändert hat. Doppeltes wird erkannt und nicht noch einmal angehängt.

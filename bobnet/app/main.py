@@ -24,7 +24,7 @@ from logbuch import Logbuch
 from mcp_entdeckung import OAuthEntdeckung
 from seite import seite_bauen
 from speicher import HAUS, Ablehnung, Speicher
-from werkzeuge import bauen
+from werkzeuge import anleitung, bauen
 from zugang import NurSchluessel, Tor, UMFANG, Zugaenge, dienstname, vertraut
 
 log = logging.getLogger("main")
@@ -182,8 +182,14 @@ def mcp_app(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adresse: s
             return HTMLResponse(koppelseite(dienstname(v.client), urlparse(str(v.params.redirect_uri)).hostname or "?", kennung, fehler, neu=not vertraut(v.client)),
                                 400 if fehler else 200, headers=KOPF)
 
-    app = mcp.http_app(path="/mcp", stateless_http=True, json_response=True, host_origin_protection=False)
-    return Waechter(OAuthEntdeckung(app, adresse, UMFANG), zugaenge, logbuch)
+    app = OAuthEntdeckung(mcp.http_app(path="/mcp", stateless_http=True, json_response=True, host_origin_protection=False), adresse, UMFANG)
+
+    async def aktuell(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["path"].rstrip("/") == "/mcp":
+            mcp.instructions = anleitung(speicher)  # Ändert der Besitzer die Kurzregeln, gelten sie ab der nächsten Verbindung
+        await app(scope, receive, send)
+
+    return Waechter(aktuell, zugaenge, logbuch)
 
 
 async def haus_beobachten(speicher: Speicher, zugaenge: Zugaenge) -> None:

@@ -18,7 +18,7 @@ GRENZE = 50_000
 WERKZEUGE_LESEN = ("start", "suchen", "lesen", "verwalten: liste", "verwalten: dubletten", "verwalten: veraltete", "verwalten: auswertung")
 ABLAUF = "Ablauf: "  # So beginnt der Grund, wenn eine KI einen Pflichtschritt ausgelassen hat.
 OHNE_START = f"{ABLAUF}ohne „start“"
-ATEMZUG_S = 1.5
+ATEMZUG_S = 0.7
 ZURUECK_GRUND = "Der Besitzer hatte diesen Eintrag zurückgenommen, nachgefragt"
 ZURUECK_S = 3 * 86400  # So lange erfährt eine KI, dass der Besitzer etwas von ihr zurückgenommen hat.
 AUSGELASSEN = {"ohne „start“": "Regeln und Einstieg nicht gelesen", "ohne Suche": "nicht nachgesehen, ob es das schon gibt"}
@@ -116,8 +116,8 @@ class Logbuch:
         """Wollte diese KI im selben Projekt zuletzt etwas eintragen, wurde abgewiesen und hat es nicht noch einmal versucht?"""
         zeilen = self._x("SELECT * FROM log WHERE zeit>=? AND wer=? AND projekt=? AND werkzeug IN ('merken','aendern') ORDER BY nr DESC LIMIT 1",
                          time.time() - 3 * 3600, wer[:60], projekt[:60])
-        if not zeilen or zeilen[0]["ergebnis"] == "ok" or (zeilen[0]["grund"] or "").startswith(("Abgelehnt:", ZURUECK_GRUND, "kein Recht")):
-            return None  # Passwörter und Zurückgenommenes soll sie gerade nicht noch einmal schicken
+        if not zeilen or zeilen[0]["ergebnis"] == "ok" or (zeilen[0]["grund"] or "").startswith(("Abgelehnt:", ZURUECK_GRUND, "kein Recht", "Noch nichts geändert.")):
+            return None  # Passwörter, Zurückgenommenes und eigene Texte des Besitzers soll sie gerade nicht noch einmal schicken
         return {"nr": zeilen[0]["nr"], "zeit": zeilen[0]["zeit"], "worum": (json.loads(zeilen[0]["pfade"] or "[]") or ["ohne Titel"])[0]}
 
     def _gespraeche(self, tage: float) -> list[dict[str, Any]]:
