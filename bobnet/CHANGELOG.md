@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.2.10
+
+- Deine eigenen Worte stehen nicht mehr in den Notizen. BobNet vergleicht sie nur im Moment des Eintragens und verwirft sie dann. Zitate aus 0.2.9 nimmt es beim Start aus allen Notizen heraus.
+- Unter **Zu klären** steht nur noch die Angabe, die eine KI dazugeschrieben hat.
+
 ## 0.2.9
 
 - KIs schicken beim Eintragen deine Worte mit. In der Notiz steht beides beieinander: was du gesagt hast und was die KI daraus gemacht hat.

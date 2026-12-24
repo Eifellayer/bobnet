@@ -733,10 +733,10 @@ def test_worte_des_besitzers_und_was_die_ki_dazuschreibt(sp):
                         ("1. Filter raus\n2. spülen", "Filter raus und spülen"), ("32 GB und 850 W", "850W Netzteil, 32GB RAM"), ("nachts 24,5 Cent", "24,5 Cent in der Nacht")):
         assert nicht_gesagt(text, worte) == [], text
     n = merken(sp, titel="Monitor im Arbeitszimmer", kurz="Dell U2724D mit 27 Zoll.", inhalt="Dell U2724D, 27 Zoll, 4K.", sicherheit="aussage", wortlaut=f"„{w}“")[0]
-    assert n.kopf["wortlaut"] == [w] and n.kopf["nicht_gesagt"] == ["27 Zoll", "4K"] and [x.pfad for x in sp.dazugeschrieben()] == [n.pfad]
+    assert "wortlaut" not in n.kopf and n.kopf["nicht_gesagt"] == ["27 Zoll", "4K"] and [x.pfad for x in sp.dazugeschrieben()] == [n.pfad]
     # Nachträglich vom Besitzer gesagt: Der Vermerk verschwindet. Herausgenommen: ebenso. Neu erfunden: kommt dazu.
     n = sp.ergaenzen(n.pfad, "Hängt an DisplayPort 1.4 am PC.", "Gespräch", "KI", wortlaut="Der hat 27 Zoll und hängt am DisplayPort")
-    assert n.kopf["nicht_gesagt"] == ["4K", "1.4"] and len(n.kopf["wortlaut"]) == 2
+    assert n.kopf["nicht_gesagt"] == ["4K", "1.4"]
     n = sp.ersetzen(n.pfad, n.version, "Dell U2724D, 27 Zoll, hängt an DisplayPort. Mehr ist dazu nicht bekannt.", "Dell U2724D, 27 Zoll.", "Gespräch", "KI")
     assert not n.kopf.get("nicht_gesagt") and not sp.dazugeschrieben()
     n = sp.ergaenzen(n.pfad, "Er schafft 120 Hz.", "Gespräch", "KI", wortlaut="Der ist richtig flüssig")
@@ -749,4 +749,20 @@ def test_worte_des_besitzers_und_was_die_ki_dazuschreibt(sp):
     # Geprüftes und Quellen zählen nicht als erfunden, Geheimnisse bleiben auch im Zitat draußen.
     assert merken(sp, titel="Heizung im Keller", kurz="Vorlauf 35 °C.", inhalt="Vorlauf 35 °C.", sicherheit="geprueft", wortlaut="Schau mal nach der Heizung")[0].kopf.get("nicht_gesagt") is None
     with pytest.raises(Ablehnung):
-        merken(sp, titel="Router oben", kurz="Router steht oben.", inhalt="Router steht oben.", wortlaut="Passwort: Hx7!kLm29pQ")[0]
+        merken(sp, titel="Router oben", kurz="Router steht oben.", inhalt="Router steht oben.", wortlaut="Passwort: Hx7!kLm29pQ")
+    # Die Worte selbst stehen nirgends, auch nicht im Verlauf
+    alles = sp._git("log", "-p", "--all") + "".join(d.read_text("utf-8") for d in sp.wurzel.rglob("*.md"))
+    assert "Dell U2724D" in alles and "Ich habe einen Dell" not in alles and "richtig flüssig" not in alles and "nicht billig" not in alles
+
+
+def test_alte_zitate_verschwinden_und_kommen_nicht_wieder(sp, tmp_path):
+    n, _ = merken(sp)
+    datei = sp.wurzel / n.pfad
+    datei.write_text(datei.read_text("utf-8").replace("\nquelle:", "\nwortlaut:\n- Die steht bei uns im Keller\nquelle:", 1), "utf-8")
+    punkt = sp.sicherungspunkt("Mit Zitat")
+    neu = type(sp)(sp.einst, sp.wurzel, sp.daten)
+    m = neu.lesen(n.pfad)
+    assert "bei uns" not in datei.read_text("utf-8") and m.inhalt == n.inhalt and m.kopf["stand"] == n.kopf["stand"]
+    assert neu.aenderungen(3)[0]["was"] == "Zitate entfernt"
+    neu.zuruecksetzen(punkt, neu.ruecksetzen_ansehen(punkt)["marke"])
+    assert "bei uns" not in datei.read_text("utf-8") and neu.lesen(n.pfad).titel == n.titel

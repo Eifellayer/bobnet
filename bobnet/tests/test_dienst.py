@@ -330,7 +330,7 @@ def test_sparsam_mit_nutzungsvolumen(dienst):
     anleitung = KURZANLEITUNG + (APP / "vorlagen" / "Kurzregeln.md").read_text()
     menge = sum(len(t.model_dump_json(exclude_none=True)) for t in liste)
     print("Werkzeuge", menge, "Anleitung", len(anleitung), "Einstieg", len(json.dumps(start, ensure_ascii=False)))
-    assert menge < 9100 and len(anleitung) < 2000
+    assert menge < 9200 and len(anleitung) < 2000
 
 
 def test_bobnet_draengt_sich_rechtzeitig_auf(dienst):
@@ -524,7 +524,7 @@ def test_dazugedichtetes_wird_vermerkt(dienst):
     assert m["ergebnis"] == "gespeichert" and "32 Zoll" in m["achtung"]  # keine Absage, sonst ginge auch das Richtige verloren
     assert gelesen["nicht_vom_besitzer"] == "32 Zoll" == gefunden["treffer"][0]["nicht_vom_besitzer"]
     n = dienst.seite("notiz", pfad=m["pfad"])[1]
-    assert n["wortlaut"] == ["Ich habe einen Acer XB7 am Schreibtisch"] and n["nicht_gesagt"] == ["32 Zoll"]
+    assert "wortlaut" not in n and n["nicht_gesagt"] == ["32 Zoll"]
     assert [x["pfad"] for x in dienst.seite("ueberblick")[1]["dazu"]] == [m["pfad"]]
     # Nimmt die KI es zurück oder sagt der Besitzer „Stimmt“, ist der Vermerk weg
     _, a = rufen(dienst, s, ("aendern", {"pfad": m["pfad"], "version": m["version"], "modus": "ersetzen", "text": "Der Besitzer hat am Schreibtisch einen Acer XB7.",

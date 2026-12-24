@@ -35,7 +35,7 @@ _SAETZE = {
     "Bild": "hat ein Bild an {t} gehängt", "Bild gelöscht": "hat ein Bild aus {t} gelöscht", "Zurückgenommen": "hat {t} zurückgenommen",
     "Verborgen": "hat {t} vor fremden KIs verborgen", "Sichtbar": "hat {t} für fremde KIs wieder sichtbar gemacht",
     "Kurzzeit": "hat {t} für die Müllabfuhr freigegeben", "Aufgestiegen": "hat {t} dauerhaft übernommen, weil es oft gebraucht wird",
-    "Müll geleert": "hat Ungenutztes endgültig aus dem Archiv geworfen: {t}", "Regeln geändert": "hat die Regeln geändert", "Zuständigkeit": "hat eingetragen, wofür das Projekt {t} zuständig ist",
+    "Müll geleert": "hat Ungenutztes endgültig aus dem Archiv geworfen: {t}", "Regeln geändert": "hat die Regeln geändert", "Zitate entfernt": "hat wörtliche Zitate aus den Notizen entfernt", "Zuständigkeit": "hat eingetragen, wofür das Projekt {t} zuständig ist",
 }
 _NEBENBEI = ("Prüfdaten", "Start:")
 
@@ -109,7 +109,7 @@ def _ganz(speicher: Speicher, n: Notiz) -> dict[str, Any]:
             "erstellt": str(n.kopf.get("erstellt") or ""), "geprueft": str(n.kopf.get("geprueft") or ""),
             "ablauf": str(n.kopf.get("ablauf") or ""), "schlagworte": n.kopf.get("schlagworte") or [], "verwandt": verwandt, "erwaehnt": erwaehnt, "links": speicher.textlinks(n), "themen": n.kopf.get("themen") or [],
             "ha_id": str(n.kopf.get("ha_id") or ""),
-            "wortlaut": [str(w) for w in n.kopf.get("wortlaut") or []], "langzeit_grund": str(n.kopf.get("langzeit_grund") or ""), "eigenes": speicher.eigenes(n), "nutzung": speicher.nutzung(n.pfad)}
+            "langzeit_grund": str(n.kopf.get("langzeit_grund") or ""), "eigenes": speicher.eigenes(n), "nutzung": speicher.nutzung(n.pfad)}
 
 
 class NurIngress:
@@ -140,7 +140,7 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
             "arten": dict(Counter(n.art or "wissen" for n in notizen)), "anzahl": len(notizen),
             "eingang": [_kurz(speicher, n) for n in speicher.alle(EINGANG)],
             "faellig": [_kurz(speicher, n) for n in speicher.faellige()],
-            "dazu": [{**_kurz(speicher, n), "wortlaut": [str(w) for w in n.kopf.get("wortlaut") or []]} for n in speicher.dazugeschrieben()],
+            "dazu": [_kurz(speicher, n) for n in speicher.dazugeschrieben()],
             "ereignisse": ereignisse(12), "archiv": len(speicher.alle(ARCHIV)), "nachfragen": [_kurz(speicher, n) for n in speicher.nachfragen()],
             "suche": {"zustand": speicher.suche.zustand, "meldung": speicher.suche.meldung,
                       "ms": round(messung[len(messung) // 2], 1) if messung else None, "anzahl": len(messung)},

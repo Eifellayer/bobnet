@@ -49,7 +49,7 @@ SuchArt = Literal["", "vorliebe", "geraet", "loesung", "wissen", "version", "pro
 Pfad = Annotated[str, Field(description="wie von „suchen“ geliefert")]
 Version = Annotated[str, Field(description="aus dem letzten „lesen“")]
 Quelle = Annotated[str, Field(description="woher, z. B. „Gespräch am 23.12.2026“ oder Link")]
-Wortlaut = Annotated[str, Field(description="was der Besitzer dazu gesagt hat, wörtlich")]
+Wortlaut = Annotated[str, Field(description="was der Besitzer dazu gesagt hat, wörtlich, nur zum Abgleich")]
 Projekt = Annotated[str, Field(description="dein Projekt oder Gespräch")]
 
 # So übergibt ChatGPT ein Bild aus dem Gespräch. Andere KIs lassen das Feld weg.
@@ -395,7 +395,7 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
     async def merken(
         titel: Annotated[str, Field(description="z. B. „Wärmepumpe: Fehler E12 behoben“")],
         kurz: Annotated[str, Field(description="das Wichtigste in einem Satz")],
-        inhalt: Annotated[str, Field(description="ein Thema, ohne Vorwissen verständlich. Nur Gesagtes oder Belegtes, nichts aus deinem eigenen Wissen dazuschreiben")],
+        inhalt: Annotated[str, Field(description="ein Thema, ohne Vorwissen verständlich. Nur Gesagtes oder Belegtes, nichts aus deinem eigenen Wissen dazuschreiben, keine Zitate")],
         art: Annotated[Art, Field(description="loesung = behobener Fehler; version = Versionen, Preise; projekt = laufendes Vorhaben; "
                                               "termin = Vorübergehendes mit Datum; wissen = sonstige Fakten")],
         quelle: Quelle, projekt: Projekt,

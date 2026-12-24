@@ -44,7 +44,7 @@ Keine KI kann endgültig löschen, die Regeln ändern oder etwas in Home Assista
 
 Regeln stehen nicht nur auf dem Papier. Vor dem ersten Eintrag muss eine KI den Einstieg gelesen haben. Vor einer neuen Notiz muss sie nachgesehen haben, ob es schon etwas dazu gibt, sonst sucht BobNet selbst und zeigt ihr die Treffer. Wer einen Schritt auslässt, steht in der **Auswertung**.
 
-KIs dichten manchmal etwas dazu. Deshalb schicken sie beim Eintragen deine Worte mit, und du siehst beides in der Notiz. Zahlen und Typen, die du nicht genannt hast, vermerkt BobNet und fragt dich unter **Zu klären**. Erfundenes ohne Zahl erkennt es nicht, und auch dein Zitat stammt von der KI. Im Zweifel zählt, was du selbst weißt.
+KIs dichten manchmal etwas dazu. Deshalb schicken sie beim Eintragen mit, was du gesagt hast. BobNet vergleicht das und speichert deine Worte nicht. Zahlen und Typen, die du nicht genannt hast, vermerkt es und fragt dich unter **Zu klären**. Erfundenes ohne Zahl erkennt es nicht.
 
 Nicht erzwingen lässt sich, dass eine KI überhaupt an BobNet denkt, alles Wichtige einträgt oder Widersprüche bemerkt.
 

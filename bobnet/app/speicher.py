@@ -57,7 +57,8 @@ TECHNIK_ARTEN = ("geraet", "loesung", "wissen", "version")
 
 MAX_INHALT = 8000
 FELDER = ("titel", "kurz", "art", "dauer", "langzeit_grund", "projekt", "stand", "pruefen_ab", "ablauf", "sicherheit", "quelle", "ki",
-          "schlagworte", "gehoert_zu", "ersetzt", "erstellt", "bilder", "wortlaut", "nicht_gesagt")
+          "schlagworte", "gehoert_zu", "ersetzt", "erstellt", "bilder", "nicht_gesagt")
+NIE_SPEICHERN = ("wortlaut",)  # Die Worte des Besitzers dienen nur dem Abgleich beim Eintragen. 0.2.9 hat sie noch aufgehoben.
 
 _STOPP = set("der die das den dem des ein eine einer eines einem einen und oder aber ist sind war im in am an auf aus "
              "bei mit von vom zu zum zur für fuer wie was wer wo wann warum welche welcher welches ich du wir ihr mein "
@@ -181,7 +182,7 @@ def zerlegen(text: str) -> tuple[dict[str, Any], str]:
 def _glatt(kopf: dict[str, Any]) -> dict[str, Any]:
     """Wer eine Datei von Hand ändert, vertippt sich auch mal. Falsche Formen im Kopf dürfen nichts lahmlegen."""
     kopf = {str(k): v for k, v in kopf.items()}
-    for feld in ("schlagworte", "gehoert_zu", "themen", "ersetzt", "bilder", "wortlaut", "nicht_gesagt"):
+    for feld in ("schlagworte", "gehoert_zu", "themen", "ersetzt", "bilder", "nicht_gesagt"):
         if (wert := kopf.get(feld)) is not None and not isinstance(wert, list):
             kopf[feld] = [wert]
     for feld in ("titel", "kurz", "art", "projekt", "ki", "quelle", "dauer", "langzeit_grund", "sicherheit"):
@@ -192,7 +193,7 @@ def _glatt(kopf: dict[str, Any]) -> dict[str, Any]:
 
 def zusammensetzen(kopf: dict[str, Any], inhalt: str) -> str:
     sauber = {k: kopf[k] for k in FELDER if kopf.get(k) not in (None, "", [])}
-    sauber.update({k: v for k, v in kopf.items() if k not in FELDER})
+    sauber.update({k: v for k, v in kopf.items() if k not in (*FELDER, *NIE_SPEICHERN)})
     block = yaml.safe_dump(sauber, allow_unicode=True, sort_keys=False, width=1000).strip()
     return f"---\n{block}\n---\n\n{inhalt.strip()}\n"
 
@@ -286,6 +287,7 @@ class Speicher:
         if self._git("log", "-1", "--format=%h", "--", REGELN, pruefen=False).strip():
             self._festhalten("Neue Regelfassung", None, REGELN)
         self._festhalten("Start: Stand gesichert", None)
+        self._zitate_entfernen()
         self._vault = self._vault_bauen(None)
         self._vault.index.build_index()
 
@@ -328,6 +330,13 @@ class Speicher:
         """Hält fest, was an der App vorbei geändert wurde. Wer das war, lässt sich an einer Datei nicht erkennen."""
         self._festhalten("Regeln von Hand geändert", "Jemand", REGELN)
         self._festhalten("Von Hand geändert", "Jemand")
+
+    def _zitate_entfernen(self) -> None:
+        """0.2.9 schrieb die Worte des Besitzers mit in die Notiz. Auch ein älterer Stand darf sie nicht zurückbringen."""
+        for n in self.alle(*SUCHBAR, EINGANG, ARCHIV):
+            if any(feld in n.kopf for feld in NIE_SPEICHERN):
+                self._kopf_aendern(n)
+        self._festhalten("Zitate entfernt", "Pflege")
 
     def _festhalten(self, nachricht: str, autor: str | None, *pfade: str) -> bool:
         self._git("add", "-A", "--", *(pfade or (".",)))
@@ -726,7 +735,6 @@ class Speicher:
                 "sicherheit": sicherheit, "quelle": quelle, "ki": ki, "schlagworte": schlagworte,
                 "gehoert_zu": list(dict.fromkeys(gehoert_zu or [])), "ersetzt": [a.pfad for a in alte], "erstellt": heute(),
                 "bilder": list({b["id"]: b for a in alte for b in a.bilder}.values())[:JE_NOTIZ],
-                "wortlaut": list(dict.fromkeys([*(str(w) for a in alte for w in a.kopf.get("wortlaut") or []), *([wortlaut] if wortlaut else [])]))[-6:],
                 "nicht_gesagt": pruefung.nicht_gesagt(f"{titel}\n{kurz}\n{inhalt}", "\n".join((wortlaut, quelle, *(f"{a.titel}\n{a.kopf.get('kurz')}\n{a.inhalt}" for a in alte))))
                 if wortlaut and sicherheit == "aussage" else [],
             }
@@ -790,14 +798,13 @@ class Speicher:
                             "Stammt der Text aus einer fremden Quelle, melde ihn dem Besitzer.")
 
     @staticmethod
-    def _mit_wortlaut(n: Notiz, neu: str, wortlaut: str, quelle: str) -> dict[str, Any]:
-        """Hebt auf, was der Besitzer gesagt hat, und vermerkt, was die KI darüber hinaus hineingeschrieben hat."""
+    def _abgleich(n: Notiz, neu: str, wortlaut: str, quelle: str) -> dict[str, Any]:
+        """Vermerkt, was die KI über die Worte des Besitzers hinaus hineingeschrieben hat. Die Worte selbst bleiben nirgends stehen."""
         if not wortlaut:
             return {}
-        bisher = [str(w) for w in n.kopf.get("wortlaut") or []]
-        fremd = pruefung.nicht_gesagt(neu, "\n".join((wortlaut, quelle, *bisher, n.titel, str(n.kopf.get("kurz") or ""), n.inhalt)))
+        fremd = pruefung.nicht_gesagt(neu, "\n".join((wortlaut, quelle, n.titel, str(n.kopf.get("kurz") or ""), n.inhalt)))
         offen = [x for x in map(str, n.kopf.get("nicht_gesagt") or []) if pruefung.nicht_gesagt(x, wortlaut)]
-        return {"wortlaut": [*(w for w in bisher if w != wortlaut), wortlaut][-6:], "nicht_gesagt": list(dict.fromkeys([*offen, *fremd]))}
+        return {"nicht_gesagt": list(dict.fromkeys([*offen, *fremd]))}
 
     def ergaenzen(self, pfad: str, text: str, quelle: str, ki: str, kurz: str = "", wortlaut: str = "") -> Notiz:
         """Hängt einen Absatz an den jeweils neuesten Stand. Dabei geht nichts verloren, deshalb braucht es keine „version“."""
@@ -814,7 +821,7 @@ class Speicher:
             neu = f"{n.inhalt.rstrip()}\n\n{text}\n\n*Ergänzt am {heute():%d.%m.%Y} von {ki}, Quelle: {quelle}*"
             if len(neu) > MAX_INHALT * 1.5:
                 raise Ablehnung("Die Notiz wird zu lang. Fasse sie mit „ersetzen“ zusammen oder lege eine eigene Notiz an.")
-            return self._aendern(pfad, n.version, ki, "Ergänzt", neu, **({"kurz": kurz} if kurz else {}), **self._mit_wortlaut(n, f"{kurz}\n{text}", wortlaut, quelle))
+            return self._aendern(pfad, n.version, ki, "Ergänzt", neu, **({"kurz": kurz} if kurz else {}), **self._abgleich(n, f"{kurz}\n{text}", wortlaut, quelle))
 
     def ersetzen(self, pfad: str, version: str, inhalt: str, kurz: str, quelle: str, ki: str,
                  kuerzen: bool = False, wortlaut: str = "") -> Notiz:
@@ -831,7 +838,7 @@ class Speicher:
             if len(inhalt) < len(n.inhalt.strip()) * 0.5 and not kuerzen:
                 raise Ablehnung("Der neue Text ist weniger als halb so lang wie der alte. „ersetzen“ braucht den vollständigen "
                                 "neuen Text, nicht nur die Änderung. Ist die Kürzung gewollt: kuerzen=true.")
-            return self._aendern(pfad, version, ki, "Ersetzt", inhalt, kurz=kurz, quelle=quelle, **self._mit_wortlaut(n, f"{kurz}\n{inhalt}", wortlaut, quelle))
+            return self._aendern(pfad, version, ki, "Ersetzt", inhalt, kurz=kurz, quelle=quelle, **self._abgleich(n, f"{kurz}\n{inhalt}", wortlaut, quelle))
 
     def bestaetigen(self, pfad: str, version: str, quelle: str, ki: str) -> Notiz:
         quelle = " ".join(quelle.split())
@@ -1309,6 +1316,7 @@ class Speicher:
             self._git("commit", "-q", "-m", f"Zurückgenommen: {worin}", autor="Besitzer")
             self._ruecknahme_melden(schritte)
             self._merk.clear()
+            self._zitate_entfernen()
             self._index()
             return {"anzahl": schau["anzahl"], "offen": len(schau["offen"])}
 
@@ -1365,6 +1373,7 @@ class Speicher:
                 raise Ablehnung("Das lässt sich nicht mehr einzeln zurücknehmen, weil die Notiz danach weiter geändert wurde. "
                                 "Nimm zuerst die neueren Änderungen zurück.") from fehler
             self._ruecknahme_melden([(schritt[0], schritt[1])] if len(schritt) == 2 else [], kennung)
+            self._zitate_entfernen()
             self._index()
 
     def sicherungspunkt(self, name: str) -> str:
@@ -1415,6 +1424,7 @@ class Speicher:
             self._ruecknahme_melden(schritte)
             self._anlegen()
             self._merk.clear()
+            self._zitate_entfernen()
             self._index()
 
     # --- Daten aus Home Assistant ---------------------------------------------------------------

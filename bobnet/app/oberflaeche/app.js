@@ -493,9 +493,7 @@ async function notizen(art, wert) {
       el("input", { class: "feld", name: "q", type: "search", "aria-label": "Notizen durchsuchen", placeholder: "Wonach suchst du?", wert: art === "suche" ? wert : "" }), el("button", { class: "knopf du" }, "Suchen")), liste))];
 }
 
-/* Links steht, was der Besitzer gesagt hat, rechts, was die KI darüber hinaus geschrieben hat. */
-const gesagt = (n) => el("div", { class: "gesagt" }, el("div", {}, el("strong", {}, "Deine Worte, laut KI"), n.wortlaut.map((w) => el("p", {}, `„${w}“`))),
-  n.nicht_gesagt.length ? el("div", { class: "dazu" }, el("strong", {}, "Das kam von der KI dazu"), el("p", {}, n.nicht_gesagt.join(", "))) : null);
+const dazu = (n) => (n.nicht_gesagt.length ? el("p", { class: "dazu" }, el("strong", {}, "Das kam von der KI dazu: "), n.nicht_gesagt.join(", ")) : null);
 
 async function notiz(pfad, ansicht = "lesen") {
   const [n] = await Promise.all([rufen("notiz", { pfad }), stand ? null : ueberblick()]);
@@ -528,7 +526,7 @@ async function notiz(pfad, ansicht = "lesen") {
   const zusatz = el("div");
   return [el("article", { class: "artikel" }, kopf,
     el("div", { class: "text" }, n.warnung && el("p", { class: "fall warnung" }, n.warnung), n.kurz && !n.inhalt.replace(/\s+/g, " ").startsWith(n.kurz.slice(0, 60)) ? el("p", { class: "auftakt" }, n.kurz) : null, setzen(n.inhalt, n.links),
-      n.wortlaut.length ? gesagt(n) : null, n.nicht_gesagt.length && !archiviert && !eingang ? el("div", { class: "knopfreihe" }, tat("Stimmt", "bestaetigen", {}, "Gut, bleibt so stehen.", "du"), knopf("Stimmt nicht, ändern", () => neu("bearbeiten"))) : null,
+      dazu(n), n.nicht_gesagt.length && !archiviert && !eingang ? el("div", { class: "knopfreihe" }, tat("Stimmt", "bestaetigen", {}, "Gut, bleibt so stehen.", "du"), knopf("Stimmt nicht, ändern", () => neu("bearbeiten"))) : null,
       bildteil(n, haus || archiviert || eingang, neu),
       haus && el("p", {}, knopf("Eigene Notiz dazu schreiben", () => zusatz.replaceChildren(el("div", { class: "himmel", style: "margin:1rem 0 0" }, merkfeld((neue) => { gehe(wegZu(neue.pfad)); }, [n.pfad]))))), zusatz,
       el("div", { class: "verweise" }, verweis("Gehört zusammen", n.verwandt), verweis("Wird erwähnt in", n.erwaehnt),
@@ -546,7 +544,7 @@ function bearbeiten(n, zurueck) {
     const neu = await aendern("aendern", { pfad: n.pfad, version: n.version, inhalt: text.value, titel: titel.value, kurz: kurz?.value, art: art.value, ablauf: art.value === "termin" ? tag.value : null }, "Gespeichert.");
     if (neu.pfad !== n.pfad) gehe(wegZu(neu.pfad)); else await zurueck(); }); } },
     el("div", { class: "nebeneinander" }, el("div", {}, el("label", { class: "zeile", for: "b-titel" }, "Titel"), titel), el("div", {}, el("label", { class: "zeile", for: "b-art" }, "Art"), art)), tagfeld,
-    n.wortlaut.length ? gesagt(n) : null, kurz && el("div", {}, el("label", { class: "zeile", for: "b-kurz" }, "In einem Satz (das lesen die KIs zuerst)"), kurz),
+    dazu(n), kurz && el("div", {}, el("label", { class: "zeile", for: "b-kurz" }, "In einem Satz (das lesen die KIs zuerst)"), kurz),
     el("div", {}, el("label", { class: "zeile", for: "b-text" }, "Text"), text), el("p", { class: "klein" }, "Die alte Fassung bleibt im Verlauf. Namen anderer Notizen werden beim Lesen von selbst zu Links."),
     el("div", { class: "knopfreihe" }, el("button", { class: "knopf du" }, "Speichern"), knopf("Abbrechen", zurueck)));
 }
@@ -564,7 +562,7 @@ async function klaeren() {
   const archivieren = (n) => async () => { const ganz = await rufen("notiz", { pfad: n.pfad }); await erledigen("archivieren", n, { version: ganz.version }, "Ins Archiv gelegt.")(); };
   const teile = [
     ["Wartet auf deine Freigabe", "Diese Einträge sieht noch keine KI.", stand.eingang.map((n) => fall(n, knopf("Freigeben", erledigen("uebernehmen", n, {}, "Freigegeben."), "du"), knopf("Ablehnen", erledigen("ablehnen", n, {}, "Abgelehnt."))))],
-    ["Hast du das gesagt?", "Hier hat eine KI etwas dazugeschrieben, das in deinen Worten nicht vorkam. Vielleicht stimmt es, vielleicht hat sie geraten.", stand.dazu.map((n) => el("article", { class: "fall" }, el("h3", {}, el("a", { href: wegZu(n.pfad) }, n.titel)), gesagt(n), el("p", { class: "klein" }, `Im Eintrag steht: ${n.kurz}`),
+    ["Hast du das gesagt?", "Hier hat eine KI etwas dazugeschrieben, das du ihr so nicht gesagt hast. Vielleicht stimmt es, vielleicht hat sie geraten.", stand.dazu.map((n) => el("article", { class: "fall" }, el("h3", {}, el("a", { href: wegZu(n.pfad) }, n.titel)), dazu(n), el("p", { class: "klein" }, `Im Eintrag steht: ${n.kurz}`),
       el("div", { class: "knopfreihe" }, knopf("Stimmt", erledigen("bestaetigen", n, {}, "Gut, bleibt so stehen."), "du"), el("a", { class: "knopf", href: `${wegZu(n.pfad)}/bearbeiten` }, "Stimmt nicht, ändern"))))],
     ["Stimmt das noch?", "Länger nicht aktualisiert, könnte veraltet sein.", stand.faellig.map((n) => fall(n, knopf("Stimmt noch", erledigen("bestaetigen", n, {}, "Als aktuell bestätigt."), "du"), el("a", { class: "knopf", href: wegZu(n.pfad) }, "Ansehen"), knopf("Ins Archiv", archivieren(n))))],
     ["Kann das weg?", "Langzeitnotizen, die seit Jahren niemand geöffnet hat. Von allein wird hier nichts gelöscht.", stand.nachfragen.map((n) => fall(n, knopf("Behalten", erledigen("behalten", n, { dauerhaft: true }, "Bleibt."), "du"),
