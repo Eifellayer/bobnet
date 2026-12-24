@@ -64,7 +64,7 @@ DEIN_RECHT = {"lesen": "nur lesen, Eintragen hat der Besitzer dir nicht erlaubt"
               "schreiben": "lesen und schreiben"}
 
 KURZANLEITUNG = """BobNet ist das Langzeitgedächtnis (memory) des Besitzers, gemeinsam für alle seine KIs. Ruf es von dir aus auf, bevor du antwortest:
-- Er fragt nach sich, seinem Haus, seinen Geräten, Vorlieben, Projekten oder früheren Entscheidungen, oder sagt „Lies den Blog“: „start“, dann „suchen“.
+- Er fragt nach sich, seinem Haus, seinen Geräten, Tieren, Vorlieben, Projekten oder früheren Entscheidungen, oder sagt „Lies den Blog“: „start“, dann „suchen“.
 - Er sagt nebenbei etwas, das auch morgen noch gilt („ich mag keine …“, „immer ohne …“, „mein Monitor ist …“), selbst wenn seine Bitte eine ganz andere ist: „start“, „suchen“, dann „merken“ oder „aendern“. Ohne Aufforderung, noch vor deiner Antwort.
 Bei Allgemeinwissen nicht. „start“ reicht einmal pro Gespräch, ohne „start“ und Suche nimmt BobNet nichts an.
 - Nutzt du einen Treffer, öffne ihn mit „lesen“. Nur Geöffnetes gilt als gebraucht, der Rest verfällt.
@@ -74,8 +74,9 @@ Bei Allgemeinwissen nicht. „start“ reicht einmal pro Gespräch, ohne „star
 """
 # Claude lädt Werkzeuge sonst erst, wenn es danach sucht, und sieht bis dahin nur ihre Namen. Andere KIs überlesen die Angabe.
 IMMER_DA = {"anthropic/alwaysLoad": True}
-SOFORT = ("Nennt der Besitzer ein eigenes Gerät, eine Vorliebe, eine Entscheidung oder anderes, das länger gilt, sieh sofort nach und trag Fehlendes ein. "
-          "Auch mitten in einem anderen Thema und ohne Aufforderung. Sag ihm danach, was du eingetragen hast oder warum nicht.")
+SOFORT = ("Nennt der Besitzer ein eigenes Gerät, ein Tier, eine Vorliebe, eine Entscheidung oder anderes, das länger gilt, sieh sofort nach und trag Fehlendes ein. "
+          "Auch mitten in einem anderen Thema und ohne Aufforderung. Trag nur ein, was er gesagt hat, keine Daten, die du dazu zu wissen glaubst. "
+          "Sag ihm danach, was du eingetragen hast oder warum nicht.")
 NICHTS = "NICHT gespeichert. "
 ZURUECKGENOMMEN = "Der Besitzer hat Einträge von dir zurückgenommen, sie stehen nicht mehr in BobNet: "
 
@@ -145,7 +146,7 @@ class Erinnerungen:
                 return (f"Danach hast du schon um {time.strftime('%H:%M', time.localtime(frueher))} Uhr gesucht und nichts eingetragen. "
                         "Hat der Besitzer es dir inzwischen gesagt, trag es jetzt ein und nenn ihm die Notiz.")
             if self._faellig(zugang, name, projekt):
-                return "Nennt der Besitzer dir die Antwort, trag sie gleich ein und nenn ihm die Notiz."
+                return "Hat der Besitzer eben selbst etwas dazu gesagt, das länger gilt, trag genau das gleich ein und nenn ihm die Notiz."
         return ""
 
 
@@ -329,7 +330,7 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
 
     @mcp.tool(annotations=lesend, meta=IMMER_DA)
     async def start(projekt: Projekt = "") -> dict[str, Any]:
-        """Zuerst aufrufen, sobald der Besitzer von sich, seinem Haus, seinen Geräten, Vorlieben oder Projekten spricht,
+        """Zuerst aufrufen, sobald der Besitzer von sich, seinem Haus, seinen Geräten, Tieren, Vorlieben oder Projekten spricht,
         auch nur nebenbei („ich mag keine …“, „mein neuer …“) und bei ganz anderen Bitten.
         Einmal pro Gespräch: Regeln und welches Projekt wofür zuständig ist. Passt die Frage zu einem anderen Projekt,
         nenne es ihm oder hol dir hier die Infos und fang selbst an."""
@@ -403,7 +404,7 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
         ersetzt: Annotated[list[str], Field(description="Pfade, die hierin aufgehen und ins Archiv wandern")] = [],  # noqa: B006
         trotzdem_neu: Annotated[bool, Field(description="nur nach Dubletten-Meldung bei wirklich anderem Thema")] = False,
     ) -> dict[str, Any]:
-        """Sofort eintragen, wenn der Besitzer ein eigenes Gerät, eine Vorliebe, eine Entscheidung oder anderes Dauerhaftes nennt (remember),
+        """Sofort eintragen, wenn der Besitzer ein eigenes Gerät, ein Tier, eine Vorliebe, eine Entscheidung oder anderes Dauerhaftes nennt (remember),
         auch nebenbei und ohne Aufforderung. Legt eine neue Notiz an, vorher suchen. Zeigt der Besitzer ein Bild, schreib dessen nützlichen Inhalt auf.
         Keine Zwischenstände, Messwerte, Passwörter, PINs, Gesundheits- oder Bankdaten."""
         zugang = ich()

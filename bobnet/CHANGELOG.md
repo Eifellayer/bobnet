@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.2.8
+
+- Findet eine KI nichts, fragt BobNet gezielter: Hat der Besitzer eben selbst etwas dazu gesagt, soll sie genau das eintragen, ohne eigene Ergänzungen.
+- Auch Tiere stehen jetzt als Beispiel in der Aufforderung.
+
 ## 0.2.7
 
 - KIs rufen BobNet eher von selbst auf: In der Anleitung und in den Beschreibungen der Werkzeuge steht der Anlass jetzt in den ersten Worten.
