@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.2.9
+
+- KIs schicken beim Eintragen deine Worte mit. In der Notiz steht beides beieinander: was du gesagt hast und was die KI daraus gemacht hat.
+- Schreibt eine KI Zahlen oder Typen dazu, die in deinen Worten nicht vorkamen, vermerkt BobNet das. Die KI erfährt es sofort, andere KIs sehen den Vermerk, und unter **Zu klären** entscheidest du mit „Stimmt“ oder „Stimmt nicht, ändern“.
+- Den einen Satz, den KIs zuerst lesen, kannst du jetzt selbst ändern. Bisher blieb er stehen, auch wenn du den Text darunter berichtigt hast.
+- Findet eine KI nichts, sagt BobNet ihr deutlicher, dass das eben Gesagte noch nicht gespeichert ist.
+- Fotos rechnet die Seite schon beim Auswählen um. Kann der Browser ein Format nicht lesen, etwa HEIC, steht sofort da, was du tun kannst.
+
 ## 0.2.8
 
 - Findet eine KI nichts, fragt BobNet gezielter: Hat der Besitzer eben selbst etwas dazu gesagt, soll sie genau das eintragen, ohne eigene Ergänzungen.

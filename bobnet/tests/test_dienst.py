@@ -330,7 +330,7 @@ def test_sparsam_mit_nutzungsvolumen(dienst):
     anleitung = KURZANLEITUNG + (APP / "vorlagen" / "Kurzregeln.md").read_text()
     menge = sum(len(t.model_dump_json(exclude_none=True)) for t in liste)
     print("Werkzeuge", menge, "Anleitung", len(anleitung), "Einstieg", len(json.dumps(start, ensure_ascii=False)))
-    assert menge < 8900 and len(anleitung) < 2000
+    assert menge < 9100 and len(anleitung) < 2000
 
 
 def test_bobnet_draengt_sich_rechtzeitig_auf(dienst):
@@ -404,7 +404,7 @@ def test_erinnert_im_passenden_moment(dienst):
     alt = dienst.seite("merken", text="Der Ersatzschlüssel fürs Gartenhaus liegt bei den Nachbarn.")[1]
     luecke = ("suchen", {"frage": "Drehmoment Sommerreifen Anhänger", "projekt": "Auto"})
     _, a, b, zu, zu2 = rufen(dienst, s, luecke, luecke, ("lesen", {"pfad": alt["pfad"], "projekt": "Auto"}), ("lesen", {"pfad": alt["pfad"], "projekt": "Auto"}))
-    assert "gleich ein" in a["erinnerung"] and "erinnerung" not in b  # nicht jedes Mal derselbe Satz
+    assert "noch nicht gespeichert" in a["erinnerung"] and "erinnerung" not in b  # nicht jedes Mal derselbe Satz
     assert "hier fehlt" in zu["erinnerung"] and "erinnerung" not in zu2
     # Was der Besitzer selbst geschrieben hat, ersetzt eine KI nicht im Vorbeigehen
     werte = {"pfad": alt["pfad"], "version": zu["version"], "modus": "ersetzen", "text": "Der Ersatzschlüssel fürs Gartenhaus liegt jetzt im Keller, zweites Regal.",
@@ -514,6 +514,22 @@ def test_gescheiterte_anfragen_stehen_im_log(dienst):
 
 
 # --- Regeln, die der Server erzwingt ------------------------------------------------------------------------------------
+
+
+def test_dazugedichtetes_wird_vermerkt(dienst):
+    s = dienst.seite("schluessel", name="Dichterin", rolle="schreiben")[1]["schluessel"]
+    neu = {**NOTIZ, "titel": "Bildschirm am Schreibtisch", "kurz": "Acer XB7 mit 32 Zoll.", "inhalt": "Der Besitzer hat einen Acer XB7 mit 32 Zoll.", "projekt": "Büro"}
+    _, _, m, gelesen, gefunden = rufen(dienst, s, ("suchen", {"frage": "Bildschirm Schreibtisch"}), ("merken", {**neu, "wortlaut": "Ich habe einen Acer XB7 am Schreibtisch"}),
+                                       ("lesen", {"pfad": "03-Wissen/bildschirm-am-schreibtisch.md"}), ("suchen", {"frage": "Acer Bildschirm"}))
+    assert m["ergebnis"] == "gespeichert" and "32 Zoll" in m["achtung"]  # keine Absage, sonst ginge auch das Richtige verloren
+    assert gelesen["nicht_vom_besitzer"] == "32 Zoll" == gefunden["treffer"][0]["nicht_vom_besitzer"]
+    n = dienst.seite("notiz", pfad=m["pfad"])[1]
+    assert n["wortlaut"] == ["Ich habe einen Acer XB7 am Schreibtisch"] and n["nicht_gesagt"] == ["32 Zoll"]
+    assert [x["pfad"] for x in dienst.seite("ueberblick")[1]["dazu"]] == [m["pfad"]]
+    # Nimmt die KI es zurück oder sagt der Besitzer „Stimmt“, ist der Vermerk weg
+    _, a = rufen(dienst, s, ("aendern", {"pfad": m["pfad"], "version": m["version"], "modus": "ersetzen", "text": "Der Besitzer hat am Schreibtisch einen Acer XB7.",
+                                         "kurz": "Acer XB7 am Schreibtisch.", "quelle": "Gespräch"}))
+    assert a["ergebnis"] == "geändert" and dienst.seite("ueberblick")[1]["dazu"] == []
 
 
 def test_ohne_start_wird_nichts_geschrieben(dienst):

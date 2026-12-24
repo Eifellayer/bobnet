@@ -90,6 +90,7 @@ def _kurz(speicher: Speicher, n: Notiz, auszug: str = "") -> dict[str, Any]:
         "art": n.art or "wissen", "stand": str(als_datum(n.kopf.get("stand")) or n.geaendert), "wer": str(n.kopf.get("ki") or ""),
         "projekt": str(n.kopf.get("projekt") or ""), "zustand": speicher.zustand(n), "faellig": str(faellig) if faellig else "",
         "bilder": len(n.bilder), "dauer": speicher.dauer(n), "verfaellt": str(speicher.verfaellt_am(n) or ""), "sicherheit": str(n.kopf.get("sicherheit") or ""), "warnung": str(n.kopf.get("warnung") or ""), "auszug": auszug,
+        "nicht_gesagt": [str(x) for x in n.kopf.get("nicht_gesagt") or []],
         "archiv_grund": re.sub(r"ersetzt durch .*", "durch eine neuere Notiz ersetzt", str(n.kopf.get("archiv_grund") or "")),
     }
 
@@ -108,7 +109,7 @@ def _ganz(speicher: Speicher, n: Notiz) -> dict[str, Any]:
             "erstellt": str(n.kopf.get("erstellt") or ""), "geprueft": str(n.kopf.get("geprueft") or ""),
             "ablauf": str(n.kopf.get("ablauf") or ""), "schlagworte": n.kopf.get("schlagworte") or [], "verwandt": verwandt, "erwaehnt": erwaehnt, "links": speicher.textlinks(n), "themen": n.kopf.get("themen") or [],
             "ha_id": str(n.kopf.get("ha_id") or ""),
-            "langzeit_grund": str(n.kopf.get("langzeit_grund") or ""), "eigenes": speicher.eigenes(n), "nutzung": speicher.nutzung(n.pfad)}
+            "wortlaut": [str(w) for w in n.kopf.get("wortlaut") or []], "langzeit_grund": str(n.kopf.get("langzeit_grund") or ""), "eigenes": speicher.eigenes(n), "nutzung": speicher.nutzung(n.pfad)}
 
 
 class NurIngress:
@@ -139,6 +140,7 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
             "arten": dict(Counter(n.art or "wissen" for n in notizen)), "anzahl": len(notizen),
             "eingang": [_kurz(speicher, n) for n in speicher.alle(EINGANG)],
             "faellig": [_kurz(speicher, n) for n in speicher.faellige()],
+            "dazu": [{**_kurz(speicher, n), "wortlaut": [str(w) for w in n.kopf.get("wortlaut") or []]} for n in speicher.dazugeschrieben()],
             "ereignisse": ereignisse(12), "archiv": len(speicher.alle(ARCHIV)), "nachfragen": [_kurz(speicher, n) for n in speicher.nachfragen()],
             "suche": {"zustand": speicher.suche.zustand, "meldung": speicher.suche.meldung,
                       "ms": round(messung[len(messung) // 2], 1) if messung else None, "anzahl": len(messung)},
@@ -282,7 +284,7 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
         "merken": tun(lambda d: speicher.selbst_merken(str(d["text"]), str(d.get("art") or "wissen"), d.get("ablauf") or None,
                                                        d.get("gehoert_zu") or None)),
         "aendern": tun(lambda d: speicher.selbst_aendern(str(d["pfad"]), str(d["version"]), str(d["inhalt"]), d.get("titel"),
-                                                         d.get("art"), d.get("ablauf") or None)),
+                                                         d.get("art"), d.get("ablauf") or None, d.get("kurz"))),
         "archivieren": tun(lambda d: speicher.archivieren(str(d["pfad"]), str(d["version"]), "vom Besitzer archiviert", "Besitzer")),
         "bestaetigen": tun(lambda d: speicher.selbst_bestaetigen(str(d["pfad"]))),
         "uebernehmen": tun(lambda d: speicher.uebernehmen(str(d["pfad"]))),

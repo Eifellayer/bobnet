@@ -44,6 +44,8 @@ Keine KI kann endgültig löschen, die Regeln ändern oder etwas in Home Assista
 
 Regeln stehen nicht nur auf dem Papier. Vor dem ersten Eintrag muss eine KI den Einstieg gelesen haben. Vor einer neuen Notiz muss sie nachgesehen haben, ob es schon etwas dazu gibt, sonst sucht BobNet selbst und zeigt ihr die Treffer. Wer einen Schritt auslässt, steht in der **Auswertung**.
 
+KIs dichten manchmal etwas dazu. Deshalb schicken sie beim Eintragen deine Worte mit, und du siehst beides in der Notiz. Zahlen und Typen, die du nicht genannt hast, vermerkt BobNet und fragt dich unter **Zu klären**. Erfundenes ohne Zahl erkennt es nicht, und auch dein Zitat stammt von der KI. Im Zweifel zählt, was du selbst weißt.
+
 Nicht erzwingen lässt sich, dass eine KI überhaupt an BobNet denkt, alles Wichtige einträgt oder Widersprüche bemerkt.
 
 ## Zurücknehmen und sichern
@@ -54,7 +56,7 @@ Sichert Home Assistant deine Apps, ist BobNet mit Notizen, Bildern und Verlauf d
 
 ## Bilder
 
-Häng Bilder beim Merken oder in einer Notiz an, auch mit Einfügen, Hineinziehen oder der Handykamera. BobNet verkleinert sie und entfernt Ort und Kameradaten. Schreib dazu, was zu sehen ist, denn die KIs finden Bilder nur über den Text.
+Häng Bilder beim Merken oder in einer Notiz an, auch mit Einfügen, Hineinziehen oder der Handykamera. BobNet verkleinert sie und entfernt Ort und Kameradaten. Schreib dazu, was zu sehen ist, denn die KIs finden Bilder nur über den Text. Kann dein Browser ein Foto im Format HEIC nicht lesen, mach einen Screenshot davon oder stell die Kamera auf JPEG um.
 
 Bilder liegen neben den Notizen, nicht im Verlauf. Gelöschte Bilder sind sofort weg, nur in älteren Sicherungen können sie noch stecken. Achte auf Passwörter oder Kontodaten im Bild: In Texten weist BobNet sie ab, in Bildern kann es sie nicht erkennen. Wie viel Platz Bilder bekommen, steht in den Einstellungen.
 

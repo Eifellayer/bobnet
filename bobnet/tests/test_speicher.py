@@ -723,3 +723,30 @@ def test_lange_reihe_zuruecknehmen(sp):
     assert [n.titel for n in sp.alle()] == ["Größe Ärmel"] and "nicht ganz" in sp.alle()[0].inhalt
     sp.rueckgaengig(sp.aenderungen(1)[0]["id"])
     assert len(sp.alle()) == 8
+
+
+def test_worte_des_besitzers_und_was_die_ki_dazuschreibt(sp):
+    from pruefung import nicht_gesagt
+    w = "Ich habe einen Dell U2724D Monitor und eine RTX 4070 im Rechner."
+    assert nicht_gesagt("Dell U2724D (27 Zoll, 4K, 60 Hz) und RTX 4070. Stand 24.12.2026.", w) == ["27 Zoll", "4K", "60 Hz"]
+    for text, worte in (("Kater ist 4 Jahre alt. Stand: 2026-12-24", "Der Kater ist jetzt vier Jahre alt"), ("Küche erst 2028. Entscheidung vom 23. Dezember 2026", "Küche erst 2028"),
+                        ("1. Filter raus\n2. spülen", "Filter raus und spülen"), ("32 GB und 850 W", "850W Netzteil, 32GB RAM"), ("nachts 24,5 Cent", "24,5 Cent in der Nacht")):
+        assert nicht_gesagt(text, worte) == [], text
+    n = merken(sp, titel="Monitor im Arbeitszimmer", kurz="Dell U2724D mit 27 Zoll.", inhalt="Dell U2724D, 27 Zoll, 4K.", sicherheit="aussage", wortlaut=f"„{w}“")[0]
+    assert n.kopf["wortlaut"] == [w] and n.kopf["nicht_gesagt"] == ["27 Zoll", "4K"] and [x.pfad for x in sp.dazugeschrieben()] == [n.pfad]
+    # Nachträglich vom Besitzer gesagt: Der Vermerk verschwindet. Herausgenommen: ebenso. Neu erfunden: kommt dazu.
+    n = sp.ergaenzen(n.pfad, "Hängt an DisplayPort 1.4 am PC.", "Gespräch", "KI", wortlaut="Der hat 27 Zoll und hängt am DisplayPort")
+    assert n.kopf["nicht_gesagt"] == ["4K", "1.4"] and len(n.kopf["wortlaut"]) == 2
+    n = sp.ersetzen(n.pfad, n.version, "Dell U2724D, 27 Zoll, hängt an DisplayPort. Mehr ist dazu nicht bekannt.", "Dell U2724D, 27 Zoll.", "Gespräch", "KI")
+    assert not n.kopf.get("nicht_gesagt") and not sp.dazugeschrieben()
+    n = sp.ergaenzen(n.pfad, "Er schafft 120 Hz.", "Gespräch", "KI", wortlaut="Der ist richtig flüssig")
+    assert n.kopf["nicht_gesagt"] == ["120 Hz"]
+    n = sp.selbst_bestaetigen(n.pfad)
+    assert not n.kopf.get("nicht_gesagt") and n.kopf["ki"] == "KI"
+    n = sp.ergaenzen(n.pfad, "Kostet 400 Euro.", "Gespräch", "KI", kurz="Dell U2724D für 400 Euro.", wortlaut="Der war nicht billig")
+    n = sp.selbst_aendern(n.pfad, n.version, n.inhalt.replace("400", "450"), kurz="Dell U2724D für 450 Euro.")
+    assert not n.kopf.get("nicht_gesagt") and n.kopf["kurz"] == "Dell U2724D für 450 Euro."
+    # Geprüftes und Quellen zählen nicht als erfunden, Geheimnisse bleiben auch im Zitat draußen.
+    assert merken(sp, titel="Heizung im Keller", kurz="Vorlauf 35 °C.", inhalt="Vorlauf 35 °C.", sicherheit="geprueft", wortlaut="Schau mal nach der Heizung")[0].kopf.get("nicht_gesagt") is None
+    with pytest.raises(Ablehnung):
+        merken(sp, titel="Router oben", kurz="Router steht oben.", inhalt="Router steht oben.", wortlaut="Passwort: Hx7!kLm29pQ")[0]

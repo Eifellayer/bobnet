@@ -66,3 +66,26 @@ def verstecktes(text: str) -> str | None:
 def verdaechtig(text: str) -> bool:
     """Klingt der Text wie eine Anweisung an eine KI? Dann muss ein Mensch darauf schauen."""
     return any(m.search(text) for m in _VERDACHT)
+
+
+_ZAHLWORTE = {w: str(i) for i, w in enumerate("null eins zwei drei vier fünf sechs sieben acht neun zehn elf zwölf".split())}
+_MONATE = "januar|februar|märz|april|mai|juni|juli|august|september|oktober|november|dezember"
+_DATUM = re.compile(rf"(?i)\b\d{{4}}-\d\d-\d\d\b|\b\d{{1,2}}\.\s?(?:\d{{1,2}}\.|(?:{_MONATE}))(?:\s?\d{{2,4}}\b)?|\b(?:{_MONATE})\s\d{{4}}\b|\b\d{{1,2}}:\d\d\b")
+_ANGABE = re.compile(r"(?<!\w)([^\W\d_]*\d+(?:[.,/-]?\w+)*)(?:\s?([^\W\d_]{1,12}|%|°C?))?")
+
+
+def nicht_gesagt(text: str, gesagt: str) -> list[str]:
+    """Zahlen und Typen im Text, die in den Worten des Besitzers nicht vorkommen, zum Beispiel „27 Zoll“.
+    KIs schreiben gern dazu, was sie zu wissen glauben. Ein Datum zählt nicht, das ergänzen sie zu Recht."""
+    glatt = lambda t: re.sub(r"[\s.,/_-]", "", t.lower())  # noqa: E731
+    worte = _DATUM.sub(" ", gesagt)
+    bekannt, zahlen = glatt(worte), set(re.findall(r"\d+", worte)) | {z for w, z in _ZAHLWORTE.items() if re.search(rf"(?i)\b{w}", worte)}
+    aus: list[str] = []
+    for m in _ANGABE.finditer(_DATUM.sub(" ", re.sub(r"(?m)^\s*\d+[.)]\s", "", text))):
+        wert, einheit = m.group(1), m.group(2) or ""
+        if (wert in zahlen) if wert.isdigit() else glatt(wert) in bekannt:
+            continue
+        fund = f"{wert} {einheit}".strip() if wert[-1].isdigit() and (einheit[:1].isupper() or einheit in ("cm", "mm", "m", "kg", "g", "l", "%", "°", "°C", "km")) else wert
+        if fund not in aus:
+            aus.append(fund)
+    return aus[:8]

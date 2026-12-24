@@ -116,9 +116,11 @@ const DIREKT = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
 /** Handyfotos sind oft riesig oder in einem Format, das nur das Handy kennt. Dann rechnet der Browser sie vorher um. */
 async function passend(datei) {
-  if (DIREKT.includes(datei.type) && datei.size < 5e6) return datei;
+  if (DIREKT.includes(datei.type) && datei.size < 3e6) return datei;
   let bild;
-  try { bild = await createImageBitmap(datei, { imageOrientation: "from-image" }); } catch { throw new Error(`„${datei.name || "Diese Datei"}“ ist kein Bild, das dein Browser lesen kann.`); }
+  try { bild = await createImageBitmap(datei, { imageOrientation: "from-image" }); } catch {
+    throw new Error(/hei[cf]/i.test(datei.type + datei.name) ? "Dein Browser kann dieses Fotoformat (HEIC) nicht lesen. Mach einen Screenshot vom Foto und nimm den, oder stell die Kamera auf JPEG um."
+      : `„${datei.name || "Diese Datei"}“ ist kein Bild, das dein Browser lesen kann.`); }
   const f = Math.min(1, 2200 / Math.max(bild.width, bild.height)), flaeche = el("canvas", { width: Math.round(bild.width * f), height: Math.round(bild.height * f) });
   flaeche.getContext("2d").drawImage(bild, 0, 0, flaeche.width, flaeche.height);
   return new Promise((fertig) => flaeche.toBlob(fertig, "image/jpeg", 0.9));
@@ -294,7 +296,7 @@ const WEGE = [
 ];
 
 function rahmen(bereich) {
-  const offen = stand ? stand.eingang.length + stand.faellig.length + stand.nachfragen.length : 0;
+  const offen = stand ? stand.eingang.length + stand.dazu.length + stand.faellig.length + stand.nachfragen.length : 0;
   const zahl = (k) => (k === "klaeren" && offen ? el("span", { class: "zahl" }, offen) : null);
   const jetzt = (k, hier) => (k === hier ? "page" : null);
   document.getElementById("kopf").replaceChildren(
@@ -320,8 +322,9 @@ function merkfeld(nachher, gehoertZu = null, frage = "") {
     onkeydown: (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.target.form.requestSubmit(); } });
   const tag = el("input", { type: "date", name: "ablauf", "aria-label": "Gilt bis", hidden: true });
   const streifen = el("div", { class: "streifen", hidden: true });
-  let dateien = [];
-  const nimm = (neue) => { dateien = [...dateien, ...neue].slice(0, 12); malen(); };
+  let dateien = [], bereit = Promise.resolve();
+  // Gleich beim Auswählen umrechnen: Was nicht geht, soll der Besitzer sofort hören und nicht erst nach dem Merken.
+  const nimm = (neue) => { text.required = false; bereit = bereit.then(async () => { for (const d of neue) try { dateien = [...dateien, await passend(d)].slice(0, 12); } catch (f) { melden(f.message, null, true); } finally { malen(); } }); };
   const malen = () => { streifen.hidden = !dateien.length; text.required = !dateien.length;
     streifen.replaceChildren(...dateien.map((d) => { const bild = el("img", { alt: d.name || "Bild", src: URL.createObjectURL(d), onload: () => URL.revokeObjectURL(bild.src) });
       return el("button", { type: "button", title: "Wieder herausnehmen", "aria-label": `${d.name || "Bild"} wieder herausnehmen`, onclick: () => { dateien = dateien.filter((x) => x !== d); malen(); } }, bild); })); };
@@ -330,6 +333,8 @@ function merkfeld(nachher, gehoertZu = null, frage = "") {
   const form = el("form", { class: "merken", onsubmit: (e) => {
     e.preventDefault();
     beschaeftigt(e.submitter || e.target.querySelector("button.du"), async () => {
+      await bereit;
+      if (!dateien.length && !text.value.trim()) return;
       const heute = HEUTE().toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" });
       const n = await aendern("merken", { text: mitFrage(text.value.trim()) || `Bild vom ${heute}`, art: art.value, ablauf: tag.value || null, gehoert_zu: gehoertZu }, dateien.length ? "Gemerkt, Bilder folgen …" : "Gemerkt. Alle KIs können es ab jetzt nachlesen.");
       try { for (const d of dateien) await hochladen(n.pfad, d); if (dateien.length) melden("Gemerkt, mit Bild."); } catch (f) { melden(`Der Text ist gemerkt, aber: ${f.message}`, null, true); }
@@ -382,7 +387,8 @@ function sternkarte(karte, neuer = null) {
 
 async function start(neuer = null) {
   const [, karte] = await Promise.all([ueberblick(), rufen("karte")]);
-  const offen = [[stand.eingang.length, "Eintrag wartet auf deine Freigabe.", "Einträge warten auf deine Freigabe."], [stand.faellig.length, "Notiz könnte veraltet sein.", "Notizen könnten veraltet sein."],
+  const offen = [[stand.eingang.length, "Eintrag wartet auf deine Freigabe.", "Einträge warten auf deine Freigabe."], [stand.dazu.length, "Notiz enthält etwas, das du so nicht gesagt hast.", "Notizen enthalten etwas, das du so nicht gesagt hast."],
+    [stand.faellig.length, "Notiz könnte veraltet sein.", "Notizen könnten veraltet sein."],
     [stand.nachfragen.length, "alte Notiz hat lange niemand gebraucht.", "alte Notizen hat lange niemand gebraucht."]].filter((o) => o[0]);
   return [
     el("section", { class: "himmel" }, el("h1", { hidden: true }, "BobNet"), merkfeld(async (n) => { await zeichnen(() => start(n.pfad)); inhalt.querySelector("textarea")?.focus(); }), sternkarte(karte, neuer)),
@@ -487,6 +493,10 @@ async function notizen(art, wert) {
       el("input", { class: "feld", name: "q", type: "search", "aria-label": "Notizen durchsuchen", placeholder: "Wonach suchst du?", wert: art === "suche" ? wert : "" }), el("button", { class: "knopf du" }, "Suchen")), liste))];
 }
 
+/* Links steht, was der Besitzer gesagt hat, rechts, was die KI darüber hinaus geschrieben hat. */
+const gesagt = (n) => el("div", { class: "gesagt" }, el("div", {}, el("strong", {}, "Deine Worte, laut KI"), n.wortlaut.map((w) => el("p", {}, `„${w}“`))),
+  n.nicht_gesagt.length ? el("div", { class: "dazu" }, el("strong", {}, "Das kam von der KI dazu"), el("p", {}, n.nicht_gesagt.join(", "))) : null);
+
 async function notiz(pfad, ansicht = "lesen") {
   const [n] = await Promise.all([rufen("notiz", { pfad }), stand ? null : ueberblick()]);
   const archiviert = n.zustand === "archiviert", haus = n.art === "haus", eingang = pfad.startsWith("01-Eingang/");
@@ -518,6 +528,7 @@ async function notiz(pfad, ansicht = "lesen") {
   const zusatz = el("div");
   return [el("article", { class: "artikel" }, kopf,
     el("div", { class: "text" }, n.warnung && el("p", { class: "fall warnung" }, n.warnung), n.kurz && !n.inhalt.replace(/\s+/g, " ").startsWith(n.kurz.slice(0, 60)) ? el("p", { class: "auftakt" }, n.kurz) : null, setzen(n.inhalt, n.links),
+      n.wortlaut.length ? gesagt(n) : null, n.nicht_gesagt.length && !archiviert && !eingang ? el("div", { class: "knopfreihe" }, tat("Stimmt", "bestaetigen", {}, "Gut, bleibt so stehen.", "du"), knopf("Stimmt nicht, ändern", () => neu("bearbeiten"))) : null,
       bildteil(n, haus || archiviert || eingang, neu),
       haus && el("p", {}, knopf("Eigene Notiz dazu schreiben", () => zusatz.replaceChildren(el("div", { class: "himmel", style: "margin:1rem 0 0" }, merkfeld((neue) => { gehe(wegZu(neue.pfad)); }, [n.pfad]))))), zusatz,
       el("div", { class: "verweise" }, verweis("Gehört zusammen", n.verwandt), verweis("Wird erwähnt in", n.erwaehnt),
@@ -529,10 +540,13 @@ function bearbeiten(n, zurueck) {
   const tag = el("input", { class: "feld", type: "date", name: "ablauf", wert: n.ablauf }), tagfeld = el("div", { hidden: n.art !== "termin" }, el("label", { class: "zeile" }, "Gilt bis", tag));
   const art = el("select", { class: "feld", name: "art", id: "b-art", onchange: () => { tagfeld.hidden = art.value !== "termin"; } }, Object.entries(ART_EINZELN).filter(([k]) => k !== "haus").map(([k, v]) => el("option", { value: k, selected: k === n.art }, v)));
   const titel = el("input", { class: "feld", id: "b-titel", wert: n.titel, maxlength: 120, required: true }), text = el("textarea", { class: "feld", id: "b-text", rows: Math.min(24, 6 + n.inhalt.split("\n").length), wert: n.inhalt.trim(), required: true });
+  // Die Kurzfassung lesen die KIs zuerst. Steckt sie nicht ohnehin im Text, muss sie sich auch ändern lassen.
+  const kurz = n.kurz && !n.inhalt.replace(/\s+/g, " ").includes(n.kurz) ? el("input", { class: "feld", id: "b-kurz", wert: n.kurz, maxlength: 300, required: true }) : null;
   return el("form", { class: "formular", onsubmit: (e) => { e.preventDefault(); beschaeftigt(e.submitter, async () => {
-    const neu = await aendern("aendern", { pfad: n.pfad, version: n.version, inhalt: text.value, titel: titel.value, art: art.value, ablauf: art.value === "termin" ? tag.value : null }, "Gespeichert.");
+    const neu = await aendern("aendern", { pfad: n.pfad, version: n.version, inhalt: text.value, titel: titel.value, kurz: kurz?.value, art: art.value, ablauf: art.value === "termin" ? tag.value : null }, "Gespeichert.");
     if (neu.pfad !== n.pfad) gehe(wegZu(neu.pfad)); else await zurueck(); }); } },
     el("div", { class: "nebeneinander" }, el("div", {}, el("label", { class: "zeile", for: "b-titel" }, "Titel"), titel), el("div", {}, el("label", { class: "zeile", for: "b-art" }, "Art"), art)), tagfeld,
+    n.wortlaut.length ? gesagt(n) : null, kurz && el("div", {}, el("label", { class: "zeile", for: "b-kurz" }, "In einem Satz (das lesen die KIs zuerst)"), kurz),
     el("div", {}, el("label", { class: "zeile", for: "b-text" }, "Text"), text), el("p", { class: "klein" }, "Die alte Fassung bleibt im Verlauf. Namen anderer Notizen werden beim Lesen von selbst zu Links."),
     el("div", { class: "knopfreihe" }, el("button", { class: "knopf du" }, "Speichern"), knopf("Abbrechen", zurueck)));
 }
@@ -550,6 +564,8 @@ async function klaeren() {
   const archivieren = (n) => async () => { const ganz = await rufen("notiz", { pfad: n.pfad }); await erledigen("archivieren", n, { version: ganz.version }, "Ins Archiv gelegt.")(); };
   const teile = [
     ["Wartet auf deine Freigabe", "Diese Einträge sieht noch keine KI.", stand.eingang.map((n) => fall(n, knopf("Freigeben", erledigen("uebernehmen", n, {}, "Freigegeben."), "du"), knopf("Ablehnen", erledigen("ablehnen", n, {}, "Abgelehnt."))))],
+    ["Hast du das gesagt?", "Hier hat eine KI etwas dazugeschrieben, das in deinen Worten nicht vorkam. Vielleicht stimmt es, vielleicht hat sie geraten.", stand.dazu.map((n) => el("article", { class: "fall" }, el("h3", {}, el("a", { href: wegZu(n.pfad) }, n.titel)), gesagt(n), el("p", { class: "klein" }, `Im Eintrag steht: ${n.kurz}`),
+      el("div", { class: "knopfreihe" }, knopf("Stimmt", erledigen("bestaetigen", n, {}, "Gut, bleibt so stehen."), "du"), el("a", { class: "knopf", href: `${wegZu(n.pfad)}/bearbeiten` }, "Stimmt nicht, ändern"))))],
     ["Stimmt das noch?", "Länger nicht aktualisiert, könnte veraltet sein.", stand.faellig.map((n) => fall(n, knopf("Stimmt noch", erledigen("bestaetigen", n, {}, "Als aktuell bestätigt."), "du"), el("a", { class: "knopf", href: wegZu(n.pfad) }, "Ansehen"), knopf("Ins Archiv", archivieren(n))))],
     ["Kann das weg?", "Langzeitnotizen, die seit Jahren niemand geöffnet hat. Von allein wird hier nichts gelöscht.", stand.nachfragen.map((n) => fall(n, knopf("Behalten", erledigen("behalten", n, { dauerhaft: true }, "Bleibt."), "du"),
       n.zustand === "archiviert" ? knopf("Löschen", erledigen("loeschen", n, {}, "Gelöscht."), "weg") : knopf("Ins Archiv", archivieren(n))))],

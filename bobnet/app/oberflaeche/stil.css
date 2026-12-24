@@ -174,6 +174,12 @@ label.zeile{display:block;font-weight:600;margin:0 0 .35rem}
 .formular{display:grid;gap:1rem;max-width:46rem}
 .nebeneinander{display:grid;grid-template-columns:2fr 1fr;gap:1rem}
 
+.gesagt{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:.75rem;margin:1.1rem 0;font-size:1rem}
+.gesagt>div{background:var(--mulde);border-left:4px solid var(--du);border-radius:8px;padding:.7rem .9rem;overflow-wrap:anywhere}
+.gesagt>.dazu{background:var(--achtung);border-left-color:var(--ki)}
+.gesagt p{margin:.25rem 0 0}
+.fall .gesagt{margin:0}
+
 /* Zu klären, KIs */
 .fall{background:var(--flaeche);border:1px solid var(--linie);border-radius:var(--rund);padding:1.1rem 1.25rem;margin-bottom:.9rem;display:grid;gap:.6rem}
 .fall .warnung{background:var(--gefahr-grund);color:var(--gefahr);border-radius:8px;padding:.5rem .8rem}

@@ -49,6 +49,7 @@ SuchArt = Literal["", "vorliebe", "geraet", "loesung", "wissen", "version", "pro
 Pfad = Annotated[str, Field(description="wie von „suchen“ geliefert")]
 Version = Annotated[str, Field(description="aus dem letzten „lesen“")]
 Quelle = Annotated[str, Field(description="woher, z. B. „Gespräch am 23.12.2026“ oder Link")]
+Wortlaut = Annotated[str, Field(description="was der Besitzer dazu gesagt hat, wörtlich")]
 Projekt = Annotated[str, Field(description="dein Projekt oder Gespräch")]
 
 # So übergibt ChatGPT ein Bild aus dem Gespräch. Andere KIs lassen das Feld weg.
@@ -146,7 +147,8 @@ class Erinnerungen:
                 return (f"Danach hast du schon um {time.strftime('%H:%M', time.localtime(frueher))} Uhr gesucht und nichts eingetragen. "
                         "Hat der Besitzer es dir inzwischen gesagt, trag es jetzt ein und nenn ihm die Notiz.")
             if self._faellig(zugang, name, projekt):
-                return "Hat der Besitzer eben selbst etwas dazu gesagt, das länger gilt, trag genau das gleich ein und nenn ihm die Notiz."
+                return ("Hat der Besitzer dir eben selbst etwas dazu gesagt, etwa Name, Alter, Modell oder eine Entscheidung, ist es noch nicht gespeichert. "
+                        "Trag genau das jetzt mit „merken“ ein, bevor du antwortest.")
         return ""
 
 
@@ -322,7 +324,8 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
         zustand = speicher.zustand(n)
         daten = {"pfad": n.pfad, "titel": n.titel, "kurz": n.kopf.get("kurz"), "stand": str(n.kopf.get("stand") or n.geaendert),
                  "projekt": n.kopf.get("projekt"), "zustand": zustand if zustand != "aktuell" else None, "bilder": len(n.bilder),
-                 "sicherheit": "vermutung" if n.kopf.get("sicherheit") == "vermutung" else None}
+                 "sicherheit": "vermutung" if n.kopf.get("sicherheit") == "vermutung" else None,
+                 "nicht_vom_besitzer": ", ".join(map(str, n.kopf.get("nicht_gesagt") or []))}
         return {k: v for k, v in daten.items() if v}
 
     lesend = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
@@ -397,6 +400,7 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
                                               "termin = Vorübergehendes mit Datum; wissen = sonstige Fakten")],
         quelle: Quelle, projekt: Projekt,
         sicherheit: Annotated[Literal["aussage", "geprueft", "vermutung"], Field(description="aussage = vom Besitzer gesagt")],
+        wortlaut: Wortlaut = "",
         langzeit_grund: Annotated[str, Field(description="nur für schwer Wiederbeschaffbares: wann braucht man es wieder? Sonst leer")] = "",
         ablauf: Annotated[str, Field(description="nur bei termin, JJJJ-MM-TT")] = "",
         schlagworte: list[str] = [],  # noqa: B006 - wird nie verändert
@@ -428,17 +432,17 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
             n, ergebnis = speicher.merken(
                 titel=titel, kurz=kurz, inhalt=inhalt, art=art, quelle=quelle, sicherheit=sicherheit, ki=zugang.name, ablauf=ablauf or None,
                 schlagworte=schlagworte, gehoert_zu=gehoert_zu, ersetzt=ersetzt, projekt=projekt, trotzdem_neu=trotzdem_neu,
-                langzeit_grund=langzeit_grund, nur_eingang=zugang.rolle == "eingang", sicht=sehen)
+                langzeit_grund=langzeit_grund, nur_eingang=zugang.rolle == "eingang", sicht=sehen, wortlaut=wortlaut)
             satz = "Zur Freigabe vorgelegt" if n.ordner == EINGANG else "Gespeichert"
             return {"ergebnis": ergebnis, "bestaetigung": _bestaetigung(satz, n), "pfad": n.pfad, "version": n.version, "dauer": speicher.dauer(n),
-                    "verfaellt_ungenutzt_am": str(speicher.verfaellt_am(n) or "nie"), **({"ohne_suche": True} if ohne_suche else {})}
+                    "verfaellt_ungenutzt_am": str(speicher.verfaellt_am(n) or "nie"), **_dazugeschrieben(n), **({"ohne_suche": True} if ohne_suche else {})}
         return await tun(arbeit)
 
     @mcp.tool(annotations=schreibend)
     async def aendern(
         pfad: Pfad, version: Version,
         modus: Annotated[Literal["ergaenzen", "ersetzen"], Field(description="ergaenzen = Absatz anhängen; ersetzen = vollständiger neuer Text")],
-        text: str, quelle: Quelle, projekt: Projekt = "",
+        text: str, quelle: Quelle, projekt: Projekt = "", wortlaut: Wortlaut = "",
         kurz: Annotated[str, Field(description="neue Kurzfassung, Pflicht bei ersetzen")] = "",
         kuerzen: Annotated[bool, Field(description="true, wenn der Text absichtlich viel kürzer wird")] = False,
     ) -> dict[str, Any]:
@@ -458,10 +462,10 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
             neue_kurzfassung = bool(kurz.strip()) and " ".join(kurz.split()) != alt.kopf.get("kurz")
             if modus == "ergaenzen" and len(falten(text)) > 12 and falten(text) in falten(alt.inhalt) and not neue_kurzfassung:
                 return {"ergebnis": "unverändert", "bestaetigung": f"Das steht schon in „{alt.titel}“, es war nichts zu tun.", "pfad": ziel, "version": alt.version}
-            n = (speicher.ergaenzen(ziel, text, quelle, ki, kurz) if modus == "ergaenzen"
-                 else speicher.ersetzen(ziel, version, text, kurz, quelle, ki, kuerzen))
+            n = (speicher.ergaenzen(ziel, text, quelle, ki, kurz, wortlaut) if modus == "ergaenzen"
+                 else speicher.ersetzen(ziel, version, text, kurz, quelle, ki, kuerzen, wortlaut))
             fremd = f" Die alte Fassung war von {von}, sag ihm auch, was jetzt anders ist." if modus == "ersetzen" and von not in ("Besitzer", ki) else ""
-            daten = {"ergebnis": "geändert", "bestaetigung": _bestaetigung("Geändert", n) + fremd, "pfad": n.pfad, "version": n.version}
+            daten = {"ergebnis": "geändert", "bestaetigung": _bestaetigung("Geändert", n) + fremd, "pfad": n.pfad, "version": n.version, **(_dazugeschrieben(n) if wortlaut else {})}
             if modus == "ergaenzen" and len(n.inhalt) > LANG_AB:
                 daten["hinweis"] = f"Die Notiz ist mit {len(n.inhalt)} Zeichen lang. Fasse sie jetzt mit modus=ersetzen zusammen: gültiger Stand, ohne Verlauf."
             elif modus == "ergaenzen" and alt.version != version.strip():
@@ -594,6 +598,13 @@ def _eingabefehler(fehler: Exception, werkzeug: str) -> str | None:
 def _bestaetigung(was: str, n: Notiz) -> str:
     """Kommt nur, wenn es wirklich geschrieben ist. Damit kann die KI dem Besitzer sagen, was wann eingetragen wurde."""
     return f"{was} um {time.strftime('%H:%M')} Uhr: „{n.titel}“. Sag das dem Besitzer in einem Satz."
+
+
+def _dazugeschrieben(n: Notiz) -> dict[str, str]:
+    """Kein Grund für eine Absage, sonst ginge auch das Richtige verloren. Aber die KI und der Besitzer sollen es sehen."""
+    was = ", ".join(map(str, n.kopf.get("nicht_gesagt") or []))
+    return {"achtung": f"Das hat der Besitzer so nicht gesagt: {was}. BobNet hat es als deine Ergänzung vermerkt. "
+                       "Weißt du es nicht sicher, nimm es jetzt mit „aendern“ (modus=ersetzen) heraus."} if was else {}
 
 
 def _mit_daten(ergebnis: ToolResult, daten: dict[str, Any]) -> ToolResult:
