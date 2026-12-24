@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.2.11
+
+- Zitate aus 0.2.9 verschwinden endgültig: BobNet löscht sie beim Start einmalig auch aus dem Verlauf, den Sicherungspunkten und dem Suchindex. Alle Notizen und Schritte bleiben, mit denselben Zeiten und Namen.
+
 ## 0.2.10
 
 - Deine eigenen Worte stehen nicht mehr in den Notizen. BobNet vergleicht sie nur im Moment des Eintragens und verwirft sie dann. Zitate aus 0.2.9 nimmt es beim Start aus allen Notizen heraus.

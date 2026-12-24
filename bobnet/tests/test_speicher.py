@@ -1,7 +1,9 @@
 import datetime as dt
 import hashlib
 import os
+import subprocess
 import threading
+import time
 
 import pytest
 
@@ -753,6 +755,29 @@ def test_worte_des_besitzers_und_was_die_ki_dazuschreibt(sp):
     # Die Worte selbst stehen nirgends, auch nicht im Verlauf
     alles = sp._git("log", "-p", "--all") + "".join(d.read_text("utf-8") for d in sp.wurzel.rglob("*.md"))
     assert "Dell U2724D" in alles and "Ich habe einen Dell" not in alles and "richtig flüssig" not in alles and "nicht billig" not in alles
+
+
+def test_alte_zitate_verschwinden_aus_dem_verlauf(sp):
+    merken(sp, titel="Fahrräder stehen im Schuppen", kurz="Im Schuppen.", inhalt="Sie stehen im Schuppen.")
+    sp.sicherungspunkt("Davor")
+    n, _ = merken(sp)
+    datei = sp.wurzel / n.pfad
+    datei.write_text(datei.read_text("utf-8").replace("\nquelle:", "\nwortlaut:\n- Die steht bei uns im Keller\nquelle:", 1), "utf-8")
+    time.sleep(1.1)
+    punkt = sp.sicherungspunkt("Mit Zitat")
+    m = sp.ergaenzen(n.pfad, "Baujahr 2020.", "Gespräch", "KI")
+    merken(sp, titel="Leiter hängt in der Garage", kurz="In der Garage.", inhalt="Sie hängt hinten rechts.")
+    git = lambda *a: subprocess.run(["git", "-C", str(sp.wurzel), *a], capture_output=True, text=True).stdout  # noqa: E731
+    log = lambda: [z for z in git("log", "--format=%an|%ad|%cd|%s").splitlines() if "Zitate entfernt" not in z]  # noqa: E731
+    alt, erster = log(), git("rev-list", "--max-parents=0", "HEAD")
+    (sp.wurzel / ".git" / "bobnet-ohne-zitate").unlink()
+    neu = type(sp)(sp.einst, sp.wurzel, sp.daten)
+    objekte = [z.split()[0] for z in git("cat-file", "--batch-all-objects", "--batch-check").splitlines()]
+    assert not any("bei uns" in git("cat-file", "-p", o) for o in objekte)  # auch keine losen Reste
+    assert log() == alt and git("rev-list", "--max-parents=0", "HEAD") == erster and git("status", "--short") == "" == git("fsck")
+    assert neu.lesen(n.pfad).inhalt == m.inhalt and [p["name"] for p in neu.sicherungspunkte()] == ["Mit Zitat", "Davor"]
+    neu.zuruecksetzen(punkt, neu.ruecksetzen_ansehen(punkt)["marke"])  # der umgehängte Punkt taugt weiter
+    assert neu.lesen(n.pfad).inhalt == n.inhalt and not (sp.wurzel / "03-Wissen/leiter-haengt-in-der-garage.md").exists()
 
 
 def test_alte_zitate_verschwinden_und_kommen_nicht_wieder(sp, tmp_path):

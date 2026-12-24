@@ -288,6 +288,10 @@ class Speicher:
             self._festhalten("Neue Regelfassung", None, REGELN)
         self._festhalten("Start: Stand gesichert", None)
         self._zitate_entfernen()
+        try:
+            self._verlauf_ohne_zitate()
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+            log.exception("Alte Zitate stehen noch im Verlauf, der nächste Start versucht es noch einmal")
         self._vault = self._vault_bauen(None)
         self._vault.index.build_index()
 
@@ -337,6 +341,77 @@ class Speicher:
             if any(feld in n.kopf for feld in NIE_SPEICHERN):
                 self._kopf_aendern(n)
         self._festhalten("Zitate entfernt", "Pflege")
+
+    def _verlauf_ohne_zitate(self) -> None:
+        """Löscht die Zitate aus 0.2.9 einmalig und endgültig auch aus dem Verlauf, den Sicherungspunkten und dem Suchindex.
+
+        Nur die Schritte ab dem ersten Zitat werden neu geschrieben, mit denselben Zeiten, Urhebern und Texten. Umgehängt wird
+        erst zum Schluss und in einem Zug: Bricht vorher etwas ab, gilt der alte Verlauf weiter, und der nächste Start versucht es noch einmal."""
+        fertig, muster = self.wurzel / ".git" / "bobnet-ohne-zitate", f"^({'|'.join(NIE_SPEICHERN)}):"
+        if fertig.exists():
+            return
+
+        def git(*args: str, eingabe: bytes = b"", index: Path | None = None) -> bytes:
+            return subprocess.run(["git", "-c", "safe.directory=*", "-c", "core.quotepath=off", "-c", "core.hooksPath=/dev/null", "-C", str(self.wurzel), *args], input=eingabe,
+                                  env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": "/nonexistent", "LC_ALL": "C.UTF-8", **({"GIT_INDEX_FILE": str(index)} if index else {})},
+                                  capture_output=True, timeout=600, check=True).stdout
+
+        def suchen() -> list[str]:
+            return git("log", "--all", "--topo-order", "--reverse", "--extended-regexp", "--format=%H", f"-G{muster}").decode().split()
+
+        treffer = suchen()
+        if treffer:
+            anfang = git("rev-parse", f"{treffer[0]}^@").decode().split()
+            neu: dict[str, str] = {}
+            ablage = self.wurzel / ".git" / "bobnet-index.tmp"
+            for k in git("rev-list", "--all", "--topo-order", "--reverse", *(f"^{a}" for a in anfang)).decode().split():
+                kopf, _, text = git("cat-file", "commit", k).partition(b"\n\n")
+                zeilen = kopf.decode("utf-8", "surrogateescape").split("\n")
+                stellen = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(self.wurzel), "grep", "-zlE", muster, k, "--", "*.md"], capture_output=True, timeout=600,
+                                         env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": "/nonexistent", "LC_ALL": "C.UTF-8"}).stdout.decode()
+                ersatz = []
+                for pfad in (s.split(":", 1)[1] for s in stellen.split("\0") if s):
+                    angaben, inhalt = zerlegen(git("cat-file", "blob", f"{k}:{pfad}").decode())
+                    if any(feld in angaben for feld in NIE_SPEICHERN):
+                        blob = git("hash-object", "-w", "--stdin", eingabe=zusammensetzen(angaben, inhalt).encode()).decode().strip()
+                        ersatz.append(f"100644 {blob}\t{pfad}")
+                if ersatz:
+                    git("read-tree", k, index=ablage)
+                    git("update-index", "-z", "--index-info", eingabe="".join(f"{e}\0" for e in ersatz).encode(), index=ablage)
+                    zeilen[0] = f"tree {git('write-tree', index=ablage).decode().strip()}"
+                eltern = [z[7:] for z in zeilen if z.startswith("parent ")]
+                if text.strip() == b"Zitate entfernt" and len(eltern) == 1 and eltern[0] in neu and git("rev-parse", f"{neu[eltern[0]]}^{{tree}}").decode().strip() == zeilen[0][5:]:
+                    neu[k] = neu[eltern[0]]  # hat jetzt nichts mehr zu entfernen
+                    continue
+                zeilen = [f"parent {neu.get(z[7:], z[7:])}" if z.startswith("parent ") else z for z in zeilen]
+                neu[k] = git("hash-object", "-t", "commit", "-w", "--stdin", eingabe="\n".join(zeilen).encode("utf-8", "surrogateescape") + b"\n\n" + text).decode().strip()
+            ablage.unlink(missing_ok=True)
+            umhaengen = []
+            for zeile in git("for-each-ref", "--format=%(objectname) %(objecttype) %(refname)").decode().splitlines():
+                alt, art, name = zeile.split(" ", 2)
+                ziel = neu.get(alt, alt)
+                if art == "tag":
+                    marke = git("cat-file", "tag", alt)
+                    worauf = marke.split(b"\n", 1)[0][7:].decode()
+                    if worauf in neu:
+                        ziel = git("hash-object", "-t", "tag", "-w", "--stdin", eingabe=marke.replace(worauf.encode(), neu[worauf].encode(), 1)).decode().strip()
+                if ziel != alt:
+                    umhaengen.append(f"update {name} {ziel} {alt}\n")
+            stand = git("rev-parse", "HEAD^{tree}")
+            if git("rev-parse", f"{neu[git('rev-parse', 'HEAD').decode().strip()]}^{{tree}}") != stand:
+                raise RuntimeError("Der neue Verlauf endet nicht beim jetzigen Stand.")
+            git("update-ref", "--stdin", eingabe="".join(umhaengen).encode())
+        # Auch wenn nichts (mehr) zu finden war: Nach einem Abbruch können noch lose Reste da sein.
+        for rest in ("ORIG_HEAD", "FETCH_HEAD", "AUTO_MERGE"):
+            (self.wurzel / ".git" / rest).unlink(missing_ok=True)
+        git("reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all")
+        git("gc", "--quiet", "--prune=now")
+        if suchen():
+            raise RuntimeError("Im Verlauf stehen noch Zitate.")
+        if treffer:
+            shutil.rmtree(self.daten / "index", ignore_errors=True)  # wird gleich neu gebaut
+            log.info("Zitate endgültig aus dem Verlauf gelöscht, %s Schritte neu geschrieben", len(set(neu.values())))
+        fertig.touch()
 
     def _festhalten(self, nachricht: str, autor: str | None, *pfade: str) -> bool:
         self._git("add", "-A", "--", *(pfade or (".",)))
