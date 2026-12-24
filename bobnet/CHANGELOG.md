@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.2.4
+
+- Wird ein Dienst abgewiesen, steht auf „KIs“, welche Adressen fehlen und was zu tun ist, falls du ihn selbst verbinden wolltest.
+
 ## 0.2.3
 
 - Erlaubst du einer KI später mehr, muss sie sich nicht mehr neu verbinden. Bereits verbundene KIs holen sich die neue Liste beim nächsten Verbinden.

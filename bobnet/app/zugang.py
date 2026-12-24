@@ -304,7 +304,7 @@ def dienstname(client: OAuthClientInformationFull) -> str:
         return "ChatGPT"
     if rechner & {"grok.com", "x.ai"}:
         return "Grok"
-    if any(urlparse(str(u)).hostname == "oauth-redirect.googleusercontent.com"
+    if any(urlparse(str(u)).hostname in ("oauth-redirect.googleusercontent.com", "oauth-redirect-sandbox.googleusercontent.com")
            and urlparse(str(u)).path.startswith("/r/user_bound_custom-mcp-")
            for u in client.redirect_uris or []):
         return "Gemini"
@@ -343,7 +343,8 @@ class Tor(OAuthProvider):
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         fremd = [str(u) for u in client_info.redirect_uris or [] if not self.zugaenge.dienst_erlaubt(str(u))]
         if fremd or not client_info.redirect_uris:
-            rechner = urlparse(fremd[0]).hostname if fremd else "ohne Adresse"
+            # Alle fehlenden nennen: Google zum Beispiel meldet sich mit zweien, und eine allein freizugeben hilft nicht.
+            rechner = ", ".join(dict.fromkeys(urlparse(f).hostname or "?" for f in fremd[:4])) if fremd else "ohne Adresse"
             self.zugaenge.notieren(f"Fremder Dienst ({rechner})", "Anmeldung", ergebnis="abgewiesen: Dienst nicht erlaubt")
             raise RegistrationError("invalid_redirect_uri", "Dieser Dienst ist nicht zugelassen.")
         self.zugaenge.client_ablegen(client_info)

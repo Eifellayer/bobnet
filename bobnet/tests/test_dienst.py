@@ -36,7 +36,7 @@ def dienst(tmp_path_factory):
         (wurzel / o).mkdir(parents=True)
     (wurzel / "data" / "options.json").write_text(json.dumps({
         "suchmodell": "aus", "oeffentliche_adresse": f"http://127.0.0.1:{pm}", "haus_uebernehmen": True, "besitzer": "",
-        "erlaubte_dienste": ["claude.ai", "claude.com", "chatgpt.com", "localhost", "127.0.0.1", "oauth-redirect.googleusercontent.com", "grok.com"]}))
+        "erlaubte_dienste": ["claude.ai", "claude.com", "chatgpt.com", "localhost", "127.0.0.1", "oauth-redirect.googleusercontent.com", "oauth-redirect-sandbox.googleusercontent.com", "grok.com"]}))
     env = {**{k: v for k, v in os.environ.items() if k in ("PATH", "LANG")}, "KI_DATEN": str(wurzel / "data"), "KI_KONFIG": str(wurzel / "config"),
            "KI_LAUF": str(wurzel / "lauf"), "KI_PORT_MCP": str(pm), "KI_PORT_SEITE": str(ps), "KI_INGRESS_VON": "127.0.0.1"}
     protokoll = (wurzel / "aus.log").open("w")
@@ -134,14 +134,14 @@ def test_debuglog(dienst):
     assert s["tokens_geschaetzt"]["an_die_kis"] > 300 and s["je_ki"]["Gute KI"]["tokens_geschaetzt"] > 0
 
 
-def anmelden(d, rueckweg, code, name="Claude"):
+def anmelden(d, rueckweg, code, name="Claude", weitere=()):
     """Der ganze Weg, den Claude im Web geht."""
     with httpx.Client(trust_env=False, follow_redirects=False) as c:
         ort = c.post(d.mcp, json={}).headers["www-authenticate"].split('resource_metadata="')[1].split('"')[0]
         quelle = c.get(ort).json()
         server = c.get(f"{quelle['authorization_servers'][0].rstrip('/')}/.well-known/oauth-authorization-server").json()
         assert "S256" in server["code_challenge_methods_supported"]
-        r = c.post(server["registration_endpoint"], json={"client_name": name, "redirect_uris": [rueckweg], "token_endpoint_auth_method": "none",
+        r = c.post(server["registration_endpoint"], json={"client_name": name, "redirect_uris": [*weitere, rueckweg], "token_endpoint_auth_method": "none",
                                                           "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"]})
         if r.status_code != 201:
             return r, None, None
@@ -212,13 +212,13 @@ def test_discovery_kompatibilitaet(dienst):
         assert c.get(dienst.basis + "/api/kis").status_code in (401, 404, 405)
 
 
-@pytest.mark.parametrize("name,rueckweg", [
-    ("ChatGPT", "https://chatgpt.com/connector/oauth/test"),
-    ("Gemini", "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-test"),
+@pytest.mark.parametrize("name,rueckweg,weitere", [
+    ("ChatGPT", "https://chatgpt.com/connector/oauth/test", ()),
+    ("Gemini", "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-test", ("https://oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-test",)),
 ])
-def test_weitere_dienste_mit_kopplungscode(dienst, name, rueckweg):
+def test_weitere_dienste_mit_kopplungscode(dienst, name, rueckweg, weitere):
     code = dienst.seite("code", rolle="lesen")[1]["code"]
-    token, _, _ = anmelden(dienst, rueckweg, code, name)
+    token, _, _ = anmelden(dienst, rueckweg, code, name, weitere)
     assert token.status_code == 200
     werkzeuge, abgelehnt = rufen(dienst, token.json()["access_token"], ("merken", NOTIZ), beginnen=False)
     assert werkzeuge == ["aendern", "bild_anhaengen", "lesen", "merken", "start", "suchen"] and "kein Recht" in abgelehnt
