@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.1.5
+
+- OAuth-Erkennung für KIs mit HEAD-Vorprüfung und zusätzlichem Resource-Metadatenpfad; die eigentliche Anmeldung und die Rechte bleiben unverändert.
+- Gemini wird anhand seiner bekannten Rücksprungadresse erkannt. Die Freigabe weiterer Anbieter erfolgt weiterhin ausdrücklich in den Einstellungen.
+- Zusätzliche Kompatibilitäts- und Regressionstests. Die tatsächliche Gemini-Anbindung bleibt bis zur erfolgreichen Kopplung unbestätigt.
+
 ## 0.1.4
 
 - Neue Regel 21: KIs prüfen Lizenzen, bevor sie fremde Inhalte verwenden, und fragen im Zweifel nach. Hast du die Regeln selbst geändert, bleibt deine Fassung unberührt.
