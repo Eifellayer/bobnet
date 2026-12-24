@@ -484,7 +484,14 @@ def test_neue_ki_beginnt_klein(dienst):
     ki = next(k for k in dienst.seite("kis")[1]["kis"] if k["name"] == "Grok")
     dienst.seite("ki_bereich", id=ki["id"], bereich="alles")
     assert "Reisepläne" in json.dumps(rufen(dienst, token, ("suchen", {"frage": "Reise Sommer Norden"}))[1], ensure_ascii=False)
+    # Jede Änderung an den Rechten steht mit dem Konto da, unter dem sie gemacht wurde
+    kopf = {"x-bobnet": "1", "user-agent": "Mozilla/5.0", "x-remote-user-display-name": "Jörg".encode()}
+    httpx.post(f"http://127.0.0.1:{dienst.ps}/api/ki_recht", json={"id": ki["id"], "rolle": "lesen"}, headers=kopf, trust_env=False)
+    assert httpx.post(f"http://127.0.0.1:{dienst.ps}/api/ki_recht", json={"id": ki["id"], "rolle": "chef"}, headers=kopf, trust_env=False).status_code == 400
     dienst.seite("ki_entfernen", id=ki["id"])
+    zeilen = [(p["wer"], p["ziel"]) for p in dienst.seite("kis")[1]["eingestellt"]]
+    assert zeilen[:3] == [("unbekanntes Konto", "Grok: entfernt"), ("Jörg", "Grok: nur lesen"), ("unbekanntes Konto", "Grok: sieht alles")]
+    assert ("unbekanntes Konto", f"Auswahl für fremde KIs: „{NOTIZ['projekt']}“ weg") in zeilen
 
 
 # --- Bilder ------------------------------------------------------------------------------------------------------------

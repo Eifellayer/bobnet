@@ -39,6 +39,7 @@ log = logging.getLogger("zugang")
 ROLLEN = {"lesen": "nur lesen", "eingang": "schreibt in den Eingang", "schreiben": "lesen und schreiben"}
 # „technik“ zeigt Geräte, Lösungen, Wissen und das Haus, und davon nur die Gruppen, die der Besitzer freigegeben hat.
 BEREICHE = {"alles": "sieht alles", "technik": "sieht nur Ausgewähltes"}
+EINGESTELLT = "Eingestellt"
 UMFANG = "gedaechtnis"
 ZUGRIFF_S = 3600
 ERNEUERN_S = 90 * 86400
@@ -113,6 +114,10 @@ class Zugaenge:
             self._x("INSERT INTO protokoll(zeit,zugang,wer,aktion,ziel,ergebnis) VALUES(?,?,?,?,?,?)",
                     time.time(), zugang, wer[:80], aktion[:60], ziel[:200], ergebnis[:200])
             self._x("DELETE FROM protokoll WHERE nr <= (SELECT MAX(nr) FROM protokoll) - 5000")
+
+    def eingestellt(self, anzahl: int = 8) -> list[dict]:
+        """Wer zuletzt an Rechten gedreht hat, unabhängig davon, wie voll das übrige Protokoll ist."""
+        return [dict(z) for z in self._x("SELECT * FROM protokoll WHERE aktion=? ORDER BY nr DESC LIMIT ?", EINGESTELLT, anzahl)]
 
     def protokoll(self, anzahl: int = 100) -> list[dict]:
         return [dict(z) for z in self._x("SELECT * FROM protokoll ORDER BY nr DESC LIMIT ?", anzahl)]

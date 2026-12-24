@@ -21,7 +21,7 @@ from bilder import MAX_BYTES
 from einstellungen import INGRESS_VON, LAUF, PORT_MCP, VERSION
 from logbuch import Logbuch
 from speicher import AKTIV, ARCHIV, EINGANG, HAUS, SUCHBAR, Ablehnung, Notiz, Speicher, als_datum, falten
-from zugang import BEREICHE, ROLLEN, Zugaenge
+from zugang import BEREICHE, EINGESTELLT, ROLLEN, Zugaenge
 
 log = logging.getLogger("seite")
 OBERFLAECHE = Path(__file__).parent / "oberflaeche"
@@ -44,6 +44,8 @@ _NEBENBEI = ("Prüfdaten", "Start:")
 # nicht getan hat, und eine KI könnte sich selbst einen Code ausstellen. Das schützt vor Versehen, nicht vor Absicht: Wer
 # Home Assistant voll steuert, kann sich als Browser ausgeben oder die Dateien direkt ändern.
 OHNE_BROWSER = "Home Assistant, ohne Browser"
+HAUSGRUPPEN = {"haus:raeume": "Räume und Geräte", "haus:ablaeufe": "Automationen, Skripte und Apps"}
+SCHALTER = frozenset({"ki_recht", "ki_bereich", "ki_sperren", "ki_entfernen", "freigeben", "code", "schluessel"})
 NUR_NACHSEHEN = frozenset({"ueberblick", "suchen", "liste", "notiz", "verlauf", "karte", "unterschied", "kis", "statistik", "regeln", "punkt", "bilder", "tage", "vorschau"})
 
 
@@ -208,7 +210,7 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
 
     def kis(_: dict) -> dict:
         return {"kis": [vars(z) for z in zugaenge.alle()], "protokoll": zugaenge.protokoll(80), "adresse": adresse,
-                "port": PORT_MCP, "netz": netz(), "rollen": ROLLEN, "bereiche": BEREICHE, "gruppen": gruppen(),
+                "port": PORT_MCP, "netz": netz(), "eingestellt": zugaenge.eingestellt(), "rollen": ROLLEN, "bereiche": BEREICHE, "gruppen": gruppen(),
                 "spuren": dict(sum((Counter(t["je"]) for t in speicher.tage()), Counter()))}
 
     def bilder(_: dict) -> dict:
@@ -283,6 +285,15 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
         "ki_entfernen": tun(lambda d: zugaenge.entfernen(str(d["id"]))),
     }
 
+    def schaltung(name: str, d: dict) -> str:
+        """Ein Satz fürs Protokoll, wenn auf der Seite an Rechten gedreht wird. Muss vor der Änderung laufen, sonst fehlt der Name."""
+        ki = next((z.name for z in zugaenge.alle() if z.id == d.get("id")), "Eine KI")
+        return {"ki_recht": lambda: f"{ki}: {ROLLEN[d['rolle']]}", "ki_bereich": lambda: f"{ki}: {BEREICHE[d['bereich']]}",
+                "ki_sperren": lambda: f"{ki}: {'gesperrt' if d['gesperrt'] else 'entsperrt'}", "ki_entfernen": lambda: f"{ki}: entfernt",
+                "freigeben": lambda: f"Auswahl für fremde KIs: „{HAUSGRUPPEN.get(str(d['gruppe']), str(d['gruppe']))}“ {'dazu' if d['ja'] else 'weg'}",
+                "code": lambda: f"Code für eine neue KI erzeugt ({ROLLEN[d['rolle']]}, {BEREICHE[d.get('bereich') or 'alles']})",
+                "schluessel": lambda: f"Schlüssel für „{str(d.get('name', ''))[:40]}“ erzeugt ({ROLLEN[d['rolle']]})"}[name]()
+
     async def api(request: Request) -> Response:
         # Der eigene Kopf verhindert, dass fremde Webseiten Aktionen auslösen.
         if request.headers.get("x-bobnet") != "1":
@@ -301,7 +312,14 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
                 daten["_ohne_browser"] = True
                 if name in ("suchen", "notiz", "liste", "punkt"):
                     zugaenge.notieren(OHNE_BROWSER, "Nachgesehen", str(daten.get("frage") or daten.get("pfad") or name))
-            return JSONResponse(await asyncio.to_thread(aktion, daten), headers={"Cache-Control": "no-store"})
+            satz_dazu = schaltung(request.path_params["aktion"], daten) if request.path_params["aktion"] in SCHALTER else ""
+            antwort = await asyncio.to_thread(aktion, daten)
+            if satz_dazu:
+                # Den Namen setzt Home Assistant selbst, der Browser kann ihn nicht mitschicken.
+                konto = request.headers.get("x-remote-user-display-name") or request.headers.get("x-remote-user-name") or ""
+                konto = konto.encode("latin-1", "replace").decode("utf-8", "replace")
+                zugaenge.notieren(konto or "unbekanntes Konto", EINGESTELLT, satz_dazu)
+            return JSONResponse(antwort, headers={"Cache-Control": "no-store"})
         except (Ablehnung, KeyError, ValueError) as fehler:
             text = str(fehler) if isinstance(fehler, (Ablehnung, ValueError)) and not isinstance(fehler, json.JSONDecodeError) else "Angaben fehlen."
             return JSONResponse({"fehler": text}, 400)
