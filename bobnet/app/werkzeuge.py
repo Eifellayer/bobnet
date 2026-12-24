@@ -21,10 +21,10 @@ from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware import Middleware
 from fastmcp.tools import ToolResult
 from mcp.types import ImageContent, TextContent, ToolAnnotations
-from pydantic import Field, WithJsonSchema
+from pydantic import Field, ValidationError, WithJsonSchema
 
 from bilder import Annahme, BildFehler, abholen
-from logbuch import ABLAUF, Logbuch
+from logbuch import ABLAUF, OHNE_START, Logbuch
 from speicher import AKTIV, ARTEN, HAUS, REGELN, TECHNIK_ARTEN, Ablehnung, Notiz, Speicher, falten, suchworte, zerlegen
 from zugang import Zugaenge, Zugang
 
@@ -137,9 +137,26 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
         if logbuch.geschrieben(zugang.name, time.time() - 3600) >= grenze:
             return f"Obergrenze erreicht: höchstens {grenze} Einträge je Stunde. Mach später weiter und fasse zusammen."
         if not pflicht.gestartet(zugang, str(werte.get("projekt") or "")):
-            return ABLAUF + ("ohne „start“. Es wurde nichts gespeichert. Ruf zuerst „start“ mit deinem Projektnamen auf und lies die Regeln, "
-                             "dann schick denselben Aufruf noch einmal.")
+            return OHNE_START
         return None
+
+    def einstieg(zugang: Zugang) -> dict[str, Any]:
+        daten: dict[str, Any] = {"regeln": _regeltext(speicher, "Regeln.md")[:3200], "dein_recht": zugang.rolle}
+        if sehen := sicht(zugang):
+            return {**daten, "notizen": sum(map(sehen, speicher.alle())), "aus_home_assistant": sum(map(sehen, speicher.alle(HAUS))),
+                    "hinweis": "Du siehst nur Technik, die der Besitzer für dich ausgewählt hat. Fehlt etwas, sag, dass du es nicht sehen kannst. "
+                               f"Eintragen darfst du nur diese Arten: {', '.join(TECHNIK_ARTEN)}."}
+        daten.update(notizen=len(speicher.alle()), aus_home_assistant=len(speicher.alle(HAUS)))
+        karten = sorted(speicher.zustaendigkeit(), key=lambda n: str(n.kopf.get("stand")), reverse=True)
+        # Lieber jedes Projekt kurz als wenige ausführlich: Fehlt eines, hält die KI es für nicht vorhanden.
+        for themen, gerade in ((140, 120), (110, 60), (90, 0), (50, 0), (25, 0)):
+            daten["zustaendig"] = {str(n.kopf.get("projekt")): _kappen(", ".join(map(str, n.kopf["themen"])), themen)
+                                   + (f" | gerade: {_kappen(str(n.kopf['gerade']), gerade)}" if gerade and n.kopf.get("gerade") else "") for n in karten}
+            if len(json.dumps(daten, ensure_ascii=False)) <= MAX_START:
+                break
+        else:
+            daten["zustaendig"] = dict(list(daten["zustaendig"].items())[:40])
+        return daten
 
     class Rechte(Middleware):
         async def on_list_tools(self, context: Any, call_next: Callable) -> Any:
@@ -159,16 +176,28 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
                 logbuch.eintragen(zugang.name, aktion, (time.perf_counter() - anfang) * 1000,
                                   **{"zeichen_rein": len(json.dumps(werte, ensure_ascii=False)), **angaben, **mehr})
 
+            if name == "verwalten":
+                werte.pop("projekt", None)  # Nehmen fast alle Werkzeuge an, dieses nicht. Kein Grund für eine Absage.
             if not darf(zugang, name):
                 festhalten(ergebnis="abgelehnt", grund="kein Recht dafür")
                 raise ToolError("Dafür hat dieser Zugang kein Recht. Der Besitzer kann es in Home Assistant ändern.")
             zugaenge.benutzt(zugang.id)
             if grund := vorbedingungen(zugang, name, werte):
-                festhalten(ergebnis="abgelehnt", grund=grund.split(".")[0], zeichen=len(grund))
-                raise ToolError(grund.removeprefix(ABLAUF).replace("ohne „start“. ", "", 1))
+                meldung = grund
+                if grund == OHNE_START:
+                    # Nicht nur abweisen: Der Einstieg kommt gleich mit. So genügt ein zweiter Versuch, und keine KI läuft im Kreis.
+                    meldung = "Es wurde noch nichts gespeichert, weil du „start“ ausgelassen hast. "
+                    meldung += "Schick denselben Aufruf gleich noch einmal." if logbuch.eben_belehrt(zugang.name) else (
+                        "Das hier hätte „start“ dir gezeigt, lies es jetzt:\n" + json.dumps(await tun(lambda: einstieg(zugang)), ensure_ascii=False)
+                        + "\nPasst dein Eintrag dazu? Dann schick denselben Aufruf noch einmal.")
+                festhalten(ergebnis="abgelehnt", grund=grund, zeichen=len(meldung))
+                raise ToolError(meldung)
             try:
                 ergebnis = await call_next(context)
             except Exception as fehler:
+                if meldung := _eingabefehler(fehler, name):
+                    festhalten(ergebnis="abgelehnt", grund=meldung, zeichen=len(meldung))
+                    raise ToolError(meldung) from None
                 intern = isinstance(fehler.__cause__, Exception) and isinstance(fehler, ToolError)
                 festhalten(ergebnis="fehler" if intern else "abgelehnt", zeichen=len(str(fehler)),
                            grund=f"{type(fehler.__cause__).__name__}: {fehler.__cause__}" if intern else " ".join(str(fehler).split()))
@@ -215,25 +244,7 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
         """Einmal pro Gespräch: Regeln und welches Projekt wofür zuständig ist. Passt die Frage zu einem anderen Projekt,
         nenne es dem Besitzer oder hol dir hier die Infos und fang selbst an."""
         zugang = ich()
-
-        def arbeit() -> dict[str, Any]:
-            daten: dict[str, Any] = {"regeln": _regeltext(speicher, "Regeln.md")[:3200], "dein_recht": zugang.rolle}
-            if sehen := sicht(zugang):
-                return {**daten, "notizen": sum(map(sehen, speicher.alle())), "aus_home_assistant": sum(map(sehen, speicher.alle(HAUS))),
-                        "hinweis": "Du siehst nur Technik, die der Besitzer für dich ausgewählt hat. Fehlt etwas, sag, dass du es nicht sehen kannst. "
-                                   f"Eintragen darfst du nur diese Arten: {', '.join(TECHNIK_ARTEN)}."}
-            daten.update(notizen=len(speicher.alle()), aus_home_assistant=len(speicher.alle(HAUS)))
-            karten = sorted(speicher.zustaendigkeit(), key=lambda n: str(n.kopf.get("stand")), reverse=True)
-            # Lieber jedes Projekt kurz als wenige ausführlich: Fehlt eines, hält die KI es für nicht vorhanden.
-            for themen, gerade in ((140, 120), (110, 60), (90, 0), (50, 0), (25, 0)):
-                daten["zustaendig"] = {str(n.kopf.get("projekt")): _kappen(", ".join(map(str, n.kopf["themen"])), themen)
-                                       + (f" | gerade: {_kappen(str(n.kopf['gerade']), gerade)}" if gerade and n.kopf.get("gerade") else "") for n in karten}
-                if len(json.dumps(daten, ensure_ascii=False)) <= MAX_START:
-                    break
-            else:
-                daten["zustaendig"] = dict(list(daten["zustaendig"].items())[:40])
-            return daten
-        return await tun(arbeit)
+        return await tun(lambda: einstieg(zugang))
 
     @mcp.tool(annotations=lesend)
     async def suchen(
@@ -445,6 +456,28 @@ def _auswertung(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, tage: 
     werte["taeglich"] = werte["taeglich"][-30:]
     return {**werte, "suchmodus": speicher.suche.zustand, "abgewiesene_fremde_zugriffe": sum(p["anzahl"] for p in fremd),
             "je_art": dict(Counter(n.art or "ohne" for n in speicher.alle()))}
+
+
+def _eingabefehler(fehler: Exception, werkzeug: str) -> str | None:
+    """Übersetzt Formfehler in einen Satz, mit dem auch ein schwaches Modell den Aufruf berichtigen kann."""
+    quelle = next((f for f in (fehler, fehler.__cause__) if isinstance(f, ValidationError)), None)
+    if not quelle:
+        return None
+    fehlt, fremd, falsch = [], [], []
+    for f in quelle.errors(include_url=False, include_input=False):
+        feld = str(f["loc"][0]) if f["loc"] else "?"
+        if f["type"] in ("missing_argument", "missing"):
+            fehlt.append(feld)
+        elif f["type"] == "unexpected_keyword_argument":
+            fremd.append(feld[:40])
+        elif f["type"] == "literal_error":
+            falsch.append(f"„{feld}“ muss eins davon sein: {str(f['ctx']['expected']).replace(' or ', ', ')}")
+        else:
+            grenze = f.get("ctx") or {}
+            falsch.append(f"„{feld}“ " + (f"braucht mindestens {grenze['min_length']} Zeichen" if "min_length" in grenze else f"darf höchstens {grenze['max_length']} Zeichen haben"
+                                         if "max_length" in grenze else f"hat die falsche Form ({f['msg'][:80]})"))
+    teile = [f"Es fehlt: {', '.join(fehlt)}" if fehlt else "", f"Diese Angaben gibt es nicht: {', '.join(fremd)}" if fremd else "", *falsch]
+    return f"{'. '.join(t for t in teile if t)}. Es ist nichts passiert, ruf „{werkzeug}“ berichtigt noch einmal auf."
 
 
 def _kappen(text: str, laenge: int) -> str:

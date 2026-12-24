@@ -55,8 +55,9 @@ def satz(eintrag: dict[str, str]) -> dict[str, str] | None:
     wer = {"Besitzer": "Du", "Pflege": "Der Speicher"}.get(eintrag["wer"], eintrag["wer"])
     zurueck = re.fullmatch(r'(?:Revert|Reapply) "(.*)"', was)
     if zurueck:
-        rest = zurueck.group(1).split(": ", 1)[-1]
-        text = f"hat eine Änderung zurückgenommen: „{rest}“"
+        innen = zurueck.group(1).removeprefix('Revert "')
+        doch = was.startswith("Reapply") or innen != zurueck.group(1) or innen.startswith("Zurückgenommen: ")
+        text = f"hat {'das Zurücknehmen wieder aufgehoben' if doch else 'eine Änderung zurückgenommen'}: „{innen.split(': ', 1)[-1].rstrip(chr(34))}“"
     elif was.startswith("Zurückgesetzt"):
         text = "hat den Speicher auf einen Sicherungspunkt zurückgesetzt"
     elif was.startswith("Hausdaten: "):

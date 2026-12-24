@@ -648,6 +648,16 @@ def test_nur_technik(sp):
     assert "02-Profil" not in str(f.value) and "nicht sehen darf" in str(f.value)
 
 
+def test_von_hand_verschrieben(sp):
+    (sp.wurzel / "03-Wissen/typen.md").write_text("---\ntitel: 123\nkurz: [a, b]\nstand: gestern\nschlagworte: eins\ngehoert_zu: 7\nbilder: kaputt\nthemen: 5\n1: x\n---\nText", "utf-8")
+    (sp.wurzel / "03-Wissen/kaputt.md").write_bytes(b"---\ntitel: [offen\n  : :\n---\n\xff\xfeText")
+    (sp.wurzel / "03-Wissen/leer.md").touch()
+    assert {n.titel for n in sp.finden("Text") and sp.alle()} >= {"123", "kaputt", "leer"}
+    for n in sp.alle():
+        sp.zustand(n), sp.faellig_am(n), sp.textlinks(n), sp.erwaehnt_in(n), sp.verweise_auf(n.pfad), sp.gruppe(n), sp.technisch(n)
+    assert sp.dubletten() == [] and sp.lesen("03-Wissen/typen.md").kopf["schlagworte"] == ["eins"]
+
+
 def test_aendernde_verben(sp):
     merken(sp, titel="Essen: Vorlieben und Marken", kurz="Was auf den Tisch kommt.", inhalt="Nudeln gehen immer.")
     merken(sp, titel="Termine verlängern", kurz="Verlängert die Termine jede Woche.", inhalt="Läuft sonntags.")

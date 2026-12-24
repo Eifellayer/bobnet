@@ -285,7 +285,7 @@ const WEGE = [
   ["blog", "Blog", "M5 5h14v10.5H11L7 19v-3.5H5z"],
   ["notizen", "Notizen", "M6 4h9.5a2.5 2.5 0 0 1 2.5 2.5V20H8.5A2.5 2.5 0 0 1 6 17.5zM6 17.5A2.5 2.5 0 0 1 8.5 15H18"],
   ["klaeren", "Zu klären", "M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16M9.8 9.6a2.3 2.3 0 1 1 3.2 2.2c-.7.3-1 .8-1 1.6M12 16.4v.1"],
-  ["kis", "KIs"], ["auswertung", "Auswertung"], ["mehr", "Mehr", "M5 7h14M5 12h14M5 17h14"],
+  ["bilder", "Bilder"], ["kis", "KIs"], ["mehr", "Mehr", "M5 7h14M5 12h14M5 17h14"],
 ];
 
 function rahmen(bereich) {
@@ -297,10 +297,10 @@ function rahmen(bereich) {
       sv("path", { d: "M7 23 13 9l12 5-6 11z", fill: "none", stroke: "#8d97cf", "stroke-width": "1.6" }),
       sv("circle", { cx: 7, cy: 23, r: 3.4, fill: "#6a9cf0" }), sv("circle", { cx: 13, cy: 9, r: 3.4, fill: "#e8615a" }),
       sv("circle", { cx: 25, cy: 14, r: 4.6, fill: "#f2c230" }), sv("circle", { cx: 19, cy: 25, r: 2.6, fill: "#e8615a" })), "BobNet"),
-    el("nav", { class: "wege", "aria-label": "Hauptbereiche" }, WEGE.map(([k, name]) => el("a", { href: `#/${k}`, "aria-current": jetzt(k, bereich) }, name, zahl(k)))),
+    el("nav", { class: "wege", "aria-label": "Hauptbereiche" }, WEGE.map(([k, name]) => el("a", { href: `#/${k}`, "aria-current": jetzt(k, bereich === "auswertung" ? "mehr" : bereich) }, name, zahl(k)))),
     el("form", { class: "kopfsuche", role: "search", onsubmit: (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (q) gehe(`#/notizen/suche/${encodeURIComponent(q)}`); } },
       el("input", { name: "q", type: "search", placeholder: "Notizen durchsuchen", "aria-label": "Notizen durchsuchen" })));
-  const unten = ["kis", "auswertung"].includes(bereich) ? "mehr" : bereich;
+  const unten = ["kis", "auswertung", "bilder"].includes(bereich) ? "mehr" : bereich;
   document.getElementById("leiste").replaceChildren(...WEGE.filter((w) => w[2]).map(([k, name, d]) => el("a", { href: `#/${k}`, "aria-current": jetzt(k, unten) }, bildchen(d), name, zahl(k))));
 }
 
@@ -395,10 +395,13 @@ async function start(neuer = null) {
 
 function blogliste(ereignisse, mitTagen = true, ganzeTage = false) {
   if (!ereignisse.length) return el("p", { class: "leer" }, "Noch nichts passiert. Sobald du oder eine KI etwas einträgt, steht es hier.");
-  let letzter = "";
+  let letzter = "", reihe = 0;
+  const versteckt = [], RUHIG = 4;
   const heute = HEUTE().toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
-  return el("div", {}, ereignisse.flatMap((e) => {
-    const [tag, uhr] = e.zeit.split(" "), aus = [];
+  return el("div", {}, ereignisse.flatMap((e, i) => {
+    const [tag, uhr] = e.zeit.split(" "), aus = [], vor = ereignisse[i - 1], nach = ereignisse[i + 1];
+    const zusammen = (a, b) => a && b && a.wer === b.wer && (!mitTagen || a.zeit.split(" ")[0] === b.zeit.split(" ")[0]);
+    reihe = zusammen(vor, e) ? reihe + 1 : 1;
     if (mitTagen && tag !== letzter) { letzter = tag; const [t, m, j] = tag.split(".");
       const name = tag === heute ? "Heute" : new Date(+j, +m - 1, +t).toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
       aus.push(el("div", { class: "tagzeile" }, el("h2", { class: "tag" }, name), ganzeTage && textknopf("Ganzen Tag zurücknehmen", () => zuruecknehmen({ tag: `${j}-${m}-${t}` }, `${name === "Heute" ? "Alles von heute" : `Alles vom ${name}`} zurücknehmen?`)))); }
@@ -409,6 +412,11 @@ function blogliste(ereignisse, mitTagen = true, ganzeTage = false) {
       el("div", { class: "fuss" }, el("span", {}, tag === heute ? `${uhr} Uhr` : mitTagen ? `${uhr} Uhr` : `${tag.slice(0, 6)} ${uhr}`),
         textknopf("Was genau?", async () => { if (stelle.childElementCount) stelle.replaceChildren(); else stelle.append(await unterschied(e.id)); }),
         textknopf("Rückgängig", async () => { await aendern("rueckgaengig", { id: e.id }, "Zurückgenommen."); await zeigen(); })), stelle)));
+    // Schreibt jemand viel am Stück, genügen die ersten paar. Der Rest kommt auf Wunsch.
+    if (reihe > RUHIG) { aus.at(-1).hidden = true; versteckt.push(aus.at(-1)); }
+    if (!zusammen(e, nach) && versteckt.length) { const rest = versteckt.splice(0);
+      if (rest.length === 1) rest[0].hidden = false;
+      else { const mehr = el("p", { class: "weitere" }, textknopf(`${rest.length} weitere Schritte von ${e.wer === "Du" ? "dir" : e.wer} zeigen`, () => { rest.forEach((r) => { r.hidden = false; }); mehr.remove(); })); aus.push(mehr); } }
     return aus;
   }));
 }
@@ -547,9 +555,11 @@ async function kis() {
   const nochmal = (aktion, daten, text) => async () => { await rufen(aktion, daten); melden(text); await zeigen(); };
   return [titelzeile("KIs", "Nur wer hier steht, kommt an deine Notizen. Alle anderen werden abgewiesen."),
     el("section", { class: "abschnitt" }, d.kis.length ? d.kis.map((k) => el("div", { class: `zugang ${k.gesperrt ? "gesperrt" : ""}` }, wappen(k.name),
-      el("div", {}, el("strong", {}, k.name), el("p", { class: "klein" }, k.gesperrt ? "gesperrt, kommt nicht hinein" : `zuletzt hier: ${seitZeit(k.zuletzt)}`,
-        d.spuren[k.name] ? [", ", el("a", { href: `#/blog/${encodeURIComponent(k.name)}` }, viele(d.spuren[k.name], "Änderung", "Änderungen"))] : "")),
-      el("div", { class: "knopfreihe" }, el("select", { class: "feld", style: "width:auto", "aria-label": `Was sieht ${k.name}?`, onchange: (e) => nochmal("ki_bereich", { id: k.id, bereich: e.target.value }, "Geändert.")().catch((f) => melden(f.message, null, true)) }, Object.entries(BEREICHE).map(([r, t]) => el("option", { value: r, selected: r === k.bereich }, t))),
+      el("div", {}, el("strong", {}, k.name), el("p", {}, k.gesperrt ? "Gesperrt, kommt nicht hinein." : `${gross(RECHTE[k.rolle])}, ${BEREICHE[k.bereich]}.`), el("p", { class: "klein" }, `Zuletzt hier: ${seitZeit(k.zuletzt)}`,
+        d.spuren[k.name] ? [", ", el("a", { href: `#/blog/${encodeURIComponent(k.name)}` }, viele(d.spuren[k.name], "Änderung", "Änderungen"))] : ""),
+        !k.gesperrt && k.bereich === "technik" && !d.gruppen.some((g) => g.frei) && el("p", { class: "achtung" }, `${k.name} findet noch nichts. `, textknopf("Auswählen, was sie sehen darf", () => document.getElementById("auswahl").scrollIntoView({ behavior: "smooth" })))),
+      el("button", { type: "button", class: "knopf", "aria-expanded": "false", onclick: (e) => { const teil = e.currentTarget.nextElementSibling; teil.hidden = !teil.hidden; e.currentTarget.setAttribute("aria-expanded", String(!teil.hidden)); } }, "Ändern"),
+      el("div", { class: "knopfreihe rechte", hidden: true }, el("select", { class: "feld", style: "width:auto", "aria-label": `Was sieht ${k.name}?`, onchange: (e) => nochmal("ki_bereich", { id: k.id, bereich: e.target.value }, "Geändert.")().catch((f) => melden(f.message, null, true)) }, Object.entries(BEREICHE).map(([r, t]) => el("option", { value: r, selected: r === k.bereich }, t))),
         el("select", { class: "feld", style: "width:auto", "aria-label": `Was darf ${k.name}?`, onchange: (e) => nochmal("ki_recht", { id: k.id, rolle: e.target.value }, "Geändert.")().catch((f) => melden(f.message, null, true)) }, Object.entries(RECHTE).map(([r, t]) => el("option", { value: r, selected: r === k.rolle }, t))),
         knopf(k.gesperrt ? "Entsperren" : "Sperren", nochmal("ki_sperren", { id: k.id, gesperrt: !k.gesperrt }, k.gesperrt ? `${k.name} darf wieder hinein.` : `${k.name} ist ausgesperrt.`)),
         knopf("Entfernen", async () => { if (await fragen(`${k.name} entfernen?`, "Die KI muss sich danach neu verbinden. Ihre Notizen bleiben erhalten.", "Entfernen", "weg")) await nochmal("ki_entfernen", { id: k.id }, "Entfernt.")(); }, "weg")))) : el("p", { class: "leer" }, "Noch ist keine KI verbunden.")),
@@ -563,7 +573,7 @@ function auswahl(d) {
   const namen = { "haus:raeume": "Dein Haus: Räume und Geräte", "haus:ablaeufe": "Dein Haus: Automationen, Skripte und Apps" }, summe = el("p", { style: "margin-top:.8rem;font-weight:650" });
   const zaehlen = () => { const n = d.gruppen.filter((g) => g.frei).reduce((s, g) => s + g.anzahl, 0); summe.textContent = n ? `Fremde KIs sehen ${viele(n, "Notiz", "Notizen")}.` : "Noch nichts ausgewählt, fremde KIs sehen keine Notiz von dir."; };
   zaehlen();
-  return el("section", { class: "abschnitt" }, el("h2", {}, "Auswahl für fremde KIs"), el("p", { style: "margin-bottom:.6rem;max-width:66ch" }, "Hak an, was KIs mit „sieht nur Ausgewähltes“ lesen dürfen. Was sie lesen, landet bei ihrem Anbieter. Vorlieben, Projekte, Termine, Entscheidungen und deine eigenen Einträge sind hier nie dabei."),
+  return el("section", { class: "abschnitt", id: "auswahl" }, el("h2", {}, "Auswahl für fremde KIs"), el("p", { style: "margin-bottom:.6rem;max-width:66ch" }, "Hak an, was KIs mit „sieht nur Ausgewähltes“ lesen dürfen. Was sie lesen, landet bei ihrem Anbieter. Vorlieben, Projekte, Termine, Entscheidungen und deine eigenen Einträge sind hier nie dabei."),
     el("div", { class: "auswahl" }, d.gruppen.map((g) => { const feld = el("input", { type: "checkbox", checked: g.frei, onchange: async () => { try { await rufen("freigeben", { gruppe: g.id, ja: feld.checked }); g.frei = feld.checked; zaehlen(); } catch (f) { feld.checked = g.frei; melden(f.message, null, true); } } });
       return el("label", { class: "haken" }, feld, el("span", {}, namen[g.id] || g.id, " ", el("span", { class: "klein" }, g.anzahl))); })), summe);
 }
@@ -639,8 +649,9 @@ async function mehr() {
   const h = stand.haus, name = el("input", { class: "feld", placeholder: "Name, zum Beispiel: Vor dem Testbetrieb", "aria-label": "Name des Sicherungspunkts", style: "max-width:22rem" });
   const regel = (k, titel, text) => { const feld = el("textarea", { class: "feld", rows: 12, "aria-label": titel, wert: regeln[k] });
     return el("details", {}, el("summary", {}, titel), el("p", { class: "klein", style: "margin-bottom:.6rem" }, text), feld, el("p", { style: "margin-top:.7rem" }, knopf("Regeln speichern", async () => { await aendern("regeln_setzen", { name: k, text: feld.value }, "Regeln gespeichert."); }, "du"))); };
-  return [titelzeile("Mehr"), el("section", { class: "abschnitt nurmobil" }, el("div", { class: "knopfreihe" }, el("a", { class: "knopf", href: "#/kis" }, "KIs"), el("a", { class: "knopf", href: "#/auswertung" }, "Auswertung"), el("a", { class: "knopf", href: "#/bilder" }, "Bilder"), el("a", { class: "knopf", href: "#/notizen/archiv" }, "Archiv"))),
+  return [titelzeile("Mehr"), el("section", { class: "abschnitt nurmobil" }, el("div", { class: "knopfreihe" }, el("a", { class: "knopf", href: "#/kis" }, "KIs"), el("a", { class: "knopf", href: "#/bilder" }, "Bilder"), el("a", { class: "knopf", href: "#/notizen/archiv" }, "Archiv"))),
     el("section", { class: "abschnitt" }, el("h2", {}, "Regeln für deine KIs"), el("p", { style: "margin-bottom:.5rem" }, "Jede KI liest sie, ändern kannst nur du."), regel("Regeln", "Die ganze Liste", "Liest jede KI einmal pro Gespräch."), regel("Kurzregeln", "Die Kurzfassung", "Für kleinere KIs, geht bei jeder Verbindung mit.")),
+    el("section", { class: "abschnitt" }, el("h2", {}, "Auswertung"), el("p", { style: "margin-bottom:.8rem" }, "Wer BobNet nutzt, was gesucht und nicht gefunden wurde und wie viel Platz alles braucht."), el("a", { class: "knopf", href: "#/auswertung" }, "Auswertung ansehen")),
     el("section", { class: "abschnitt" }, el("h2", {}, "Sicherung"), el("p", {}, "Sichert Home Assistant deine Apps, ist BobNet mit allem dabei: Notizen, Bilder und der ganze Verlauf. Der Verlauf merkt sich nur, was sich ändert, und bleibt deshalb klein."),
       el("p", { style: "margin-top:.5rem" }, "Einzelne Schritte, ganze Tage oder alles von einer KI nimmst du im ", el("a", { href: "#/blog" }, "Blog"), " zurück. Auch das Zurücknehmen steht im Verlauf und lässt sich zurücknehmen.")),
     el("section", { class: "abschnitt" }, el("h2", {}, "Sicherungspunkte"), el("p", { style: "margin-bottom:.8rem" }, "Ein Sicherungspunkt merkt sich den ganzen Speicher. Du kannst jederzeit dorthin zurück, und auch das lässt sich wieder zurücknehmen."),

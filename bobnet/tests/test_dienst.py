@@ -372,14 +372,31 @@ def test_ohne_start_wird_nichts_geschrieben(dienst):
         dienst, s, ("merken", neu), ("aendern", {"pfad": "03-Wissen/x.md", "version": "x", "modus": "ergaenzen", "text": "x", "quelle": "Gespräch"}),
         ("projekt_melden", {"projekt": "Garten", "themen": ["Tor"]}), ("verwalten", {"aktion": "archivieren", "pfad": "x"}),
         ("verwalten", {"aktion": "liste"}), beginnen=False)
-    assert all("„start“" in x and "noch einmal" in x for x in (m, a, p, v)) and lesend["anzahl"] >= 1  # nachsehen geht immer
+    assert all("„start“" in x and "noch einmal" in x for x in (m, a, p, v)) and "anzahl" in lesend  # nachsehen geht immer
+    assert "Lies den Blog" in m and "Lies den Blog" not in a and "Interner" not in m + a + p + v  # der Einstieg kommt mit, aber nur einmal
     assert dienst.seite("suchen", frage="Gartentor")[1]["notizen"] == []
-    # „start“ für ein anderes Projekt genügt nicht, danach klappt genau derselbe Aufruf
-    _, _, fremd, _, ok = rufen(dienst, s, ("start", {"projekt": "Küche"}), ("merken", neu), ("start", {"projekt": "garten"}), ("merken", neu), beginnen=False)
-    assert "„start“" in fremd and ok["ergebnis"] == "gespeichert" and "ohne_suche" not in ok
+    # Nach der Belehrung genügt derselbe Aufruf
+    time.sleep(1.7)
+    ok = rufen(dienst, s, ("merken", neu), beginnen=False)[1]
+    assert ok["ergebnis"] == "gespeichert" and "ohne_suche" not in ok
+    # „start“ für ein anderes Projekt genügt nicht
+    s = dienst.seite("schluessel", name="Zweite Eilige", rolle="schreiben")[1]["schluessel"]
+    kueche = {**neu, "titel": "Backofen: Lampe getauscht", "kurz": "Die Lampe im Backofen ist neu.", "projekt": "Küche"}
+    _, _, fremd, _, ok = rufen(dienst, s, ("start", {"projekt": "Keller"}), ("merken", kueche), ("start", {"projekt": "küche"}), ("merken", kueche), beginnen=False)
+    assert "„start“" in fremd and ok["ergebnis"] == "gespeichert"
     werte = dienst.seite("statistik", stunden=1)[1]["regeln_ausgelassen"]
-    assert sum(x["anzahl"] for x in werte if x["wer"] == "Eilige KI" and x["was"].startswith("Regeln und Einstieg")) == 5
+    assert sum(x["anzahl"] for x in werte if x["wer"] == "Eilige KI" and x["was"].startswith("Regeln und Einstieg")) == 4
     assert any(x["wer"] == "Eilige KI" and "nicht nachgesehen" in x["was"] for x in werte)
+
+
+def test_formfehler_verstaendlich(dienst):
+    s = dienst.seite("schluessel", name="Tippfehler", rolle="schreiben")[1]["schluessel"]
+    _, fehlt, falsch, kurz, liste = rufen(dienst, s, ("merken", {"titel": "Nur ein Titel", "text": "x"}), ("merken", {**NOTIZ, "art": "quatsch"}), ("suchen", {"frage": "a"}),
+                                          ("verwalten", {"aktion": "liste", "projekt": "Test"}))
+    assert "Es fehlt: kurz, inhalt" in fehlt and "gibt es nicht: text" in fehlt and "noch einmal" in fehlt
+    assert "„art“ muss eins davon sein: 'vorliebe'" in falsch and "mindestens 2 Zeichen" in kurz and "pydantic" not in fehlt + falsch + kurz
+    assert "anzahl" in liste
+    assert not any(f["wer"] == "Tippfehler" for f in dienst.seite("statistik", stunden=1)[1]["fehler"])
 
 
 def test_neue_regeln_muss_jede_ki_neu_lesen(dienst):

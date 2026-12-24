@@ -152,6 +152,18 @@ def zerlegen(text: str) -> tuple[dict[str, Any], str]:
     return {}, text
 
 
+def _glatt(kopf: dict[str, Any]) -> dict[str, Any]:
+    """Wer eine Datei von Hand ändert, vertippt sich auch mal. Falsche Formen im Kopf dürfen nichts lahmlegen."""
+    kopf = {str(k): v for k, v in kopf.items()}
+    for feld in ("schlagworte", "gehoert_zu", "themen", "ersetzt", "bilder"):
+        if (wert := kopf.get(feld)) is not None and not isinstance(wert, list):
+            kopf[feld] = [wert]
+    for feld in ("titel", "kurz", "art", "projekt", "ki", "quelle", "dauer", "langzeit_grund", "sicherheit"):
+        if isinstance(wert := kopf.get(feld), (list, dict)):
+            kopf[feld] = ", ".join(map(str, wert))
+    return kopf
+
+
 def zusammensetzen(kopf: dict[str, Any], inhalt: str) -> str:
     sauber = {k: kopf[k] for k in FELDER if kopf.get(k) not in (None, "", [])}
     sauber.update({k: v for k, v in kopf.items() if k not in FELDER})
@@ -397,7 +409,7 @@ class Speicher:
             return bekannt[2]
         roh = datei.read_bytes()
         kopf, inhalt = zerlegen(roh.decode("utf-8", "replace"))
-        notiz = Notiz(pfad, kopf, inhalt, version_von(roh), dt.date.fromtimestamp(zeit.st_mtime))
+        notiz = Notiz(pfad, _glatt(kopf), inhalt, version_von(roh), dt.date.fromtimestamp(zeit.st_mtime))
         if len(self._merk) > 20000:
             self._merk.clear()
         self._merk[pfad] = (zeit.st_mtime_ns, zeit.st_size, notiz)

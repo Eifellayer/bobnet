@@ -229,7 +229,7 @@ dialog p{margin:.7rem 0 1.25rem}
   .verweise ul{columns:1}
   .merken textarea{font-size:1.15rem}
   .nebeneinander{grid-template-columns:1fr}
-  .zugang{grid-template-columns:auto minmax(0,1fr)}.zugang .knopfreihe{grid-column:1/-1}
+
   .nurmobil{display:block}
   .himmel{border-radius:18px;margin-left:-.35rem;margin-right:-.35rem}
 }
@@ -271,3 +271,7 @@ dialog.vorschau{width:min(38rem,calc(100vw - 2rem))}
 @media (max-width:46rem){.bilder{grid-template-columns:repeat(2,minmax(0,1fr));gap:.9rem}.bildflaeche img{height:8rem}}
 .auswahl{display:grid;grid-template-columns:repeat(auto-fill,minmax(17rem,1fr));gap:0 1.5rem}
 .auswahl .haken{margin:.35rem 0}
+.zugang .rechte{grid-column:2/-1}
+.achtung{background:var(--achtung);border:1px solid var(--achtung-rand);border-radius:9px;padding:.35rem .8rem;margin-top:.5rem}
+.weitere{padding:.5rem 0 .8rem 3.2rem}
+@media (max-width:46rem){.zugang{grid-template-columns:auto minmax(0,1fr) auto}.zugang .rechte{grid-column:1/-1}}

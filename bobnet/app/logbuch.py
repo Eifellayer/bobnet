@@ -16,6 +16,8 @@ from typing import Any
 GRENZE = 50_000
 WERKZEUGE_LESEN = ("start", "suchen", "lesen", "verwalten: liste", "verwalten: dubletten", "verwalten: veraltete", "verwalten: auswertung")
 ABLAUF = "Ablauf: "  # So beginnt der Grund, wenn eine KI einen Pflichtschritt ausgelassen hat.
+OHNE_START = f"{ABLAUF}ohne „start“"
+ATEMZUG_S = 1.5
 AUSGELASSEN = {"ohne „start“": "Regeln und Einstieg nicht gelesen", "ohne Suche": "nicht nachgesehen, ob es das schon gibt"}
 ZEICHEN_JE_TOKEN = 3  # vorsichtige Schätzung für deutschen Text
 
@@ -54,8 +56,14 @@ class Logbuch:
                 treffer, woertlich, json.dumps((pfade or [])[:15], ensure_ascii=False), frage[:300], suche, zeichen, zeichen_rein)
 
     def starts(self, wer: str, seit: float) -> set[str]:
-        """Für welche Projekte hat dieser Zugang seither die Regeln gelesen? "" = ohne Angabe."""
-        return {z["projekt"] for z in self._x("SELECT DISTINCT projekt FROM log WHERE zeit>=? AND wer=? AND werkzeug='start' AND ergebnis='ok'", seit, wer[:60])}
+        """Für welche Projekte hat dieser Zugang seither die Regeln bekommen? "" = ohne Angabe.
+        Auch die Absage „ohne start“ zählt, denn sie enthält die Regeln. Nur nicht im selben Atemzug, sonst hat sie niemand gelesen."""
+        return {z["projekt"] for z in self._x("SELECT DISTINCT projekt FROM log WHERE zeit>=? AND wer=? AND ((werkzeug='start' AND ergebnis='ok') OR (grund=? AND zeit<=?))",
+                                              seit, wer[:60], OHNE_START, time.time() - ATEMZUG_S)}
+
+    def eben_belehrt(self, wer: str) -> bool:
+        """Hat dieser Zugang die Regeln gerade erst mit einer Absage bekommen? Dann nicht noch einmal schicken, das kostet nur Text."""
+        return bool(self._x("SELECT 1 FROM log WHERE zeit>=? AND wer=? AND grund=? LIMIT 1", time.time() - 600, wer[:60], OHNE_START))
 
     def geschrieben(self, wer: str, seit: float) -> int:
         """Gelungene Schreibzugriffe, für die Obergrenze je Stunde."""
