@@ -1,6 +1,6 @@
 # BobNet
 
-Ein gemeinsames Gedächtnis für deine KIs. Alles liegt als Textdatei auf deinem Gerät.
+Ein gemeinsames Gedächtnis für deine KIs. Sie suchen darin und tragen selbst ein, damit du nicht in jedem neuen Chat alles von vorn erklären musst. Alles liegt als Textdatei auf deinem Gerät. Einen Überblick mit Bildern gibt die [Startseite auf GitHub](https://github.com/Eifellayer/bobnet).
 
 ## Loslegen
 
