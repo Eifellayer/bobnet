@@ -37,6 +37,8 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 log = logging.getLogger("zugang")
 
 ROLLEN = {"lesen": "nur lesen", "eingang": "schreibt in den Eingang", "schreiben": "lesen und schreiben"}
+# „technik“ zeigt nur Geräte, Lösungen, Wissen und das Haus. Alles, was etwas über den Besitzer verrät, bleibt unsichtbar.
+BEREICHE = {"alles": "sieht alles", "technik": "sieht nur Technik"}
 UMFANG = "gedaechtnis"
 ZUGRIFF_S = 3600
 ERNEUERN_S = 90 * 86400
@@ -59,6 +61,7 @@ class Zugang:
     gesperrt: bool
     erstellt: float
     zuletzt: float
+    bereich: str = "alles"
 
 
 @dataclass
@@ -86,7 +89,9 @@ class Zugaenge:
             CREATE TABLE IF NOT EXISTS protokoll(nr INTEGER PRIMARY KEY AUTOINCREMENT, zeit REAL, zugang TEXT,
                 wer TEXT, aktion TEXT, ziel TEXT, ergebnis TEXT, anzahl INTEGER DEFAULT 1);
         """)
-        self._code: tuple[str, str, float] | None = None
+        if "bereich" not in {z["name"] for z in self._x("PRAGMA table_info(zugang)")}:
+            self._x("ALTER TABLE zugang ADD COLUMN bereich TEXT DEFAULT 'alles'")
+        self._code: tuple[str, str, float, str, bool] | None = None
         self._fehl = 0
 
     def _x(self, sql: str, *werte: object) -> list[sqlite3.Row]:
@@ -115,7 +120,7 @@ class Zugaenge:
 
     @staticmethod
     def _zu(z: sqlite3.Row) -> Zugang:
-        return Zugang(z["id"], z["name"], z["art"], z["rolle"], bool(z["gesperrt"]), z["erstellt"], z["zuletzt"])
+        return Zugang(z["id"], z["name"], z["art"], z["rolle"], bool(z["gesperrt"]), z["erstellt"], z["zuletzt"], z["bereich"] or "alles")
 
     def alle(self) -> list[Zugang]:
         return [self._zu(z) for z in self._x("SELECT * FROM zugang ORDER BY erstellt")]
@@ -128,6 +133,11 @@ class Zugaenge:
         if rolle not in ROLLEN:
             raise ValueError("Unbekanntes Recht.")
         self._x("UPDATE zugang SET rolle=? WHERE id=?", rolle, kennung)
+
+    def bereich_setzen(self, kennung: str, bereich: str) -> None:
+        if bereich not in BEREICHE:
+            raise ValueError("Unbekannter Bereich.")
+        self._x("UPDATE zugang SET bereich=? WHERE id=?", bereich, kennung)
 
     def sperren(self, kennung: str, gesperrt: bool) -> None:
         self._x("UPDATE zugang SET gesperrt=? WHERE id=?", int(gesperrt), kennung)
@@ -143,33 +153,34 @@ class Zugaenge:
         vorhanden = {z.name for z in self.alle()}
         return next(n for i in range(1, 1000) if (n := name if i == 1 else f"{name} {i}") not in vorhanden)
 
-    def _anlegen(self, name: str, art: str, rolle: str) -> Zugang:
-        if rolle not in ROLLEN:
+    def _anlegen(self, name: str, art: str, rolle: str, bereich: str = "alles") -> Zugang:
+        if rolle not in ROLLEN or bereich not in BEREICHE:
             raise ValueError("Unbekanntes Recht.")
         kennung = secrets.token_hex(8)
         with self._sperre:
-            self._x("INSERT INTO zugang(id,name,art,rolle,erstellt) VALUES(?,?,?,?,?)",
-                    kennung, self._name_frei(name), art, rolle, time.time())
+            self._x("INSERT INTO zugang(id,name,art,rolle,erstellt,bereich) VALUES(?,?,?,?,?,?)",
+                    kennung, self._name_frei(name), art, rolle, time.time(), bereich)
         return self.holen(kennung)  # type: ignore[return-value]
 
-    def schluessel_anlegen(self, name: str, rolle: str) -> tuple[Zugang, str]:
-        zugang = self._anlegen(name, "schluessel", rolle)
+    def schluessel_anlegen(self, name: str, rolle: str, bereich: str = "alles") -> tuple[Zugang, str]:
+        zugang = self._anlegen(name, "schluessel", rolle, bereich)
         schluessel = "kig_" + secrets.token_urlsafe(32)
         self._x("INSERT INTO token VALUES(?,?,?,?,?)", _hash(schluessel), zugang.id, "", "schluessel", 0)
         return zugang, schluessel
 
     # --- Kopplungscode ------------------------------------------------------------------------
 
-    def code_erzeugen(self, rolle: str) -> tuple[str, int]:
-        if rolle not in ROLLEN:
+    def code_erzeugen(self, rolle: str, bereich: str = "alles", fuer_neue: bool = False) -> tuple[str, int]:
+        """„fuer_neue“ = der Besitzer hat die Rechte ausdrücklich für eine andere KI als Claude oder ChatGPT gewählt."""
+        if rolle not in ROLLEN or bereich not in BEREICHE:
             raise ValueError("Unbekanntes Recht.")
         code = "".join(secrets.choice(_ZEICHEN) for _ in range(8))
         with self._sperre:
-            self._code, self._fehl = (code, rolle, time.time() + CODE_S), 0
+            self._code, self._fehl = (code, rolle, time.time() + CODE_S, bereich, fuer_neue), 0
         return f"{code[:4]}-{code[4:]}", CODE_S
 
-    def code_einloesen(self, eingabe: str) -> str | None:
-        """Liefert das Recht, für das der Code gilt. Jeder Code geht genau einmal."""
+    def code_einloesen(self, eingabe: str) -> tuple[str, str, bool] | None:
+        """Liefert Recht, Bereich und ob beides auch für neue KIs gilt. Jeder Code geht genau einmal."""
         sauber = "".join(z for z in eingabe.upper() if z.isalnum())
         with self._sperre:
             if not self._code or self._code[2] < time.time():
@@ -180,8 +191,8 @@ class Zugaenge:
                 if self._fehl >= FEHLVERSUCHE:
                     self._code = None
                 return None
-            rolle, self._code = self._code[1], None
-            return rolle
+            (_, rolle, _, bereich, fuer_neue), self._code = self._code, None
+            return rolle, bereich, fuer_neue
 
     # --- Clients und Token --------------------------------------------------------------------
 
@@ -205,15 +216,19 @@ class Zugaenge:
         zeilen = self._x("SELECT daten FROM client WHERE client_id=?", client_id)
         return OAuthClientInformationFull.model_validate(json.loads(zeilen[0]["daten"])) if zeilen else None
 
-    def koppeln(self, client: OAuthClientInformationFull, rolle: str) -> Zugang:
+    def koppeln(self, client: OAuthClientInformationFull, rolle: str, bereich: str = "alles", fuer_neue: bool = False) -> Zugang:
+        """Eine unbekannte KI beginnt mit den kleinsten Rechten, auch wenn der Code für Claude oder ChatGPT gedacht war."""
         with self._sperre:
             zeile = self._x("SELECT zugang FROM client WHERE client_id=?", client.client_id)
             alt = self.holen(zeile[0]["zugang"]) if zeile and zeile[0]["zugang"] else None
+            if not vertraut(client) and not fuer_neue:
+                rolle, bereich = (alt.rolle, alt.bereich) if alt else ("lesen", "technik")
             if alt:
                 self.rolle_setzen(alt.id, rolle)
+                self.bereich_setzen(alt.id, bereich)
                 self.sperren(alt.id, False)
                 return self.holen(alt.id)  # type: ignore[return-value]
-            neu = self._anlegen(dienstname(client), "oauth", rolle)
+            neu = self._anlegen(dienstname(client), "oauth", rolle, bereich)
             self._x("UPDATE client SET zugang=? WHERE client_id=?", neu.id, client.client_id)
             return neu
 
@@ -257,18 +272,31 @@ class Zugaenge:
             self._db.close()
 
 
+def _rechner(client: OAuthClientInformationFull) -> set[str]:
+    return {(urlparse(str(u)).hostname or "") for u in client.redirect_uris or []}
+
+
+def vertraut(client: OAuthClientInformationFull) -> bool:
+    """Claude, ChatGPT und Programme auf dem eigenen Rechner. Entscheidend ist, wohin die Anmeldung zurückführt."""
+    rechner = _rechner(client)
+    return bool(rechner) and rechner <= {"claude.ai", "claude.com", "chatgpt.com", "localhost", "127.0.0.1", "::1"}
+
+
 def dienstname(client: OAuthClientInformationFull) -> str:
     """Der Name richtet sich nach der Rücksprungadresse, denn den Rest kann jeder frei behaupten."""
-    rechner = {(urlparse(str(u)).hostname or "") for u in client.redirect_uris or []}
+    rechner = _rechner(client)
     if rechner & {"claude.ai", "claude.com"}:
         return "Claude"
     if "chatgpt.com" in rechner:
         return "ChatGPT"
+    if rechner & {"grok.com", "x.ai"}:
+        return "Grok"
     if any(urlparse(str(u)).hostname == "oauth-redirect.googleusercontent.com"
            and urlparse(str(u)).path.startswith("/r/user_bound_custom-mcp-")
            for u in client.redirect_uris or []):
         return "Gemini"
-    return " ".join((client.client_name or "Programm im Heimnetz").split())[:40]
+    name = " ".join((client.client_name or "Programm im Heimnetz").split())[:40]
+    return f"Programm „{name[:28]}“" if name.lower().startswith(("claude", "chatgpt", "besitzer", "du", "pflege", "home assistant", "bobnet")) else name
 
 
 class NurSchluessel(TokenVerifier):
@@ -325,12 +353,12 @@ class Tor(OAuthProvider):
     def abschliessen(self, kennung: str, eingabe: str) -> str | None:
         """Prüft den Kopplungscode und liefert die Rücksprungadresse."""
         v = self.vorgang(kennung)
-        rolle = self.zugaenge.code_einloesen(eingabe) if v else None
-        if not v or not rolle:
+        rechte = self.zugaenge.code_einloesen(eingabe) if v else None
+        if not v or not rechte:
             return None
         del self.vorgaenge[kennung]
-        zugang = self.zugaenge.koppeln(v.client, rolle)
-        self.zugaenge.notieren(zugang.name, "Verbunden", ROLLEN[rolle], zugang=zugang.id)
+        zugang = self.zugaenge.koppeln(v.client, *rechte)
+        self.zugaenge.notieren(zugang.name, "Verbunden", f"{ROLLEN[zugang.rolle]}, {BEREICHE[zugang.bereich]}", zugang=zugang.id)
         code = secrets.token_urlsafe(32)
         self.codes[code] = AuthorizationCode(
             code=code, client_id=v.client.client_id, redirect_uri=v.params.redirect_uri,

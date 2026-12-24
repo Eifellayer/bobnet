@@ -11,6 +11,7 @@ const ART_EINZELN = {
   projekt: "Projekt", termin: "Termin", entscheidung: "Entscheidung", haus: "Aus Home Assistant",
 };
 const RECHTE = { lesen: "darf nur lesen", eingang: "darf vorschlagen, du gibst frei", schreiben: "darf lesen und schreiben" };
+const BEREICHE = { alles: "sieht alles", technik: "sieht nur Technik" };
 const SVGNS = "http://www.w3.org/2000/svg";
 const inhalt = document.getElementById("inhalt");
 let stand = null;
@@ -107,6 +108,105 @@ const wegThema = (t) => `#/notizen/thema/${encodeURIComponent(t)}`;
 const werklasse = (wer) => (["Du", "Besitzer", ""].includes(wer) ? "du" : wer === "Home Assistant" ? "haus" : wer === "Der Speicher" ? "pflege" : "ki");
 const wername = (wer) => (["Besitzer", ""].includes(wer) ? "Du" : wer);
 const wappen = (wer) => el("span", { class: `wappen ${werklasse(wer)}`, "aria-hidden": "true" }, { "Der Speicher": "B", "Home Assistant": "H", ChatGPT: "G" }[wer] || wername(wer).slice(0, 1).toUpperCase());
+
+/* --- Bilder ------------------------------------------------------------------------------------ */
+
+const BILDZEICHEN = "M4 6.5h16v11H4zM4 15l4.5-4 3.5 3 3-2.5 5 4M9 9.6v.1";
+const DIREKT = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
+/** Handyfotos sind oft riesig oder in einem Format, das nur das Handy kennt. Dann rechnet der Browser sie vorher um. */
+async function passend(datei) {
+  if (DIREKT.includes(datei.type) && datei.size < 5e6) return datei;
+  let bild;
+  try { bild = await createImageBitmap(datei, { imageOrientation: "from-image" }); } catch { throw new Error(`„${datei.name || "Diese Datei"}“ ist kein Bild, das dein Browser lesen kann.`); }
+  const f = Math.min(1, 2200 / Math.max(bild.width, bild.height)), flaeche = el("canvas", { width: Math.round(bild.width * f), height: Math.round(bild.height * f) });
+  flaeche.getContext("2d").drawImage(bild, 0, 0, flaeche.width, flaeche.height);
+  return new Promise((fertig) => flaeche.toBlob(fertig, "image/jpeg", 0.9));
+}
+
+async function hochladen(pfad, datei, was = "") {
+  const formular = new FormData();
+  formular.append("pfad", pfad); formular.append("was", was); formular.append("bild", await passend(datei), "bild");
+  let antwort;
+  try { antwort = await fetch("api/bild_hochladen", { method: "POST", headers: { "x-bobnet": "1" }, body: formular }); } catch { throw new Error("Das Bild kam nicht an. Ist die Verbindung da?"); }
+  const werte = await antwort.json().catch(() => ({ fehler: "Das Bild kam nicht an. Vielleicht ist es zu groß." }));
+  if (!antwort.ok) throw new Error(werte.fehler);
+  return werte;
+}
+
+const bilderAus = (daten) => [...(daten?.files || [])].filter((d) => d.type.startsWith("image/"));
+/** Bilder annehmen: über den Knopf, aus der Zwischenablage oder hineingezogen. */
+function annehmen(bereich, nimm) {
+  bereich.addEventListener("paste", (e) => { const b = bilderAus(e.clipboardData); if (b.length) { e.preventDefault(); nimm(b); } });
+  bereich.addEventListener("dragover", (e) => { if ([...(e.dataTransfer?.types || [])].includes("Files")) { e.preventDefault(); bereich.classList.add("ziel"); } });
+  bereich.addEventListener("dragleave", (e) => { if (!bereich.contains(e.relatedTarget)) bereich.classList.remove("ziel"); });
+  bereich.addEventListener("drop", (e) => { bereich.classList.remove("ziel"); const b = bilderAus(e.dataTransfer); if (b.length) { e.preventDefault(); nimm(b); } });
+}
+function bildknopf(text, nimm, art = "") {
+  const feld = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: () => { nimm([...feld.files]); feld.value = ""; } });
+  return [feld, el("button", { type: "button", class: `knopf ${art}`, onclick: () => feld.click() }, bildchen(BILDZEICHEN), text)];
+}
+
+const bildort = (id) => `bild/${id}`;
+function grossZeigen(b) {
+  const d = el("dialog", { class: "gross", "aria-label": b.was || "Bild", onclose: () => d.remove(), onclick: (e) => { if (e.target === d || e.target.tagName === "IMG") d.close(); } },
+    el("img", { src: bildort(b.id), alt: b.was || "Bild ohne Beschreibung" }), el("p", {}, b.was || "", b.titel && [" ", el("a", { href: wegZu(b.pfad), onclick: () => d.close() }, b.titel)]),
+    el("form", { method: "dialog" }, el("button", { class: "knopf" }, "Schließen")));
+  document.body.append(d);
+  d.showModal();
+}
+const bildkarte = (b, ...fuss) => el("figure", { class: "bildkarte" }, el("button", { type: "button", class: "bildflaeche", "aria-label": `Groß ansehen: ${b.was || "Bild"}`, onclick: () => grossZeigen(b) },
+  el("img", { src: bildort(b.id), alt: b.was || "", loading: "lazy" })), el("figcaption", {}, fuss));
+
+/** Die Bilder einer Notiz, mit Beschreibung, Löschen und dem Platz für neue. */
+function bildteil(n, fest, neu) {
+  const da = n.bilder.filter((b) => b.da);
+  if (!da.length && fest) return null;
+  const nimm = async (dateien) => {
+    try { for (const [i, d] of dateien.entries()) { melden(dateien.length > 1 ? `Bild ${i + 1} von ${dateien.length} wird übertragen …` : "Bild wird übertragen …"); await hochladen(n.pfad, d); }
+      melden(dateien.length > 1 ? "Bilder gespeichert." : "Bild gespeichert."); } catch (f) { melden(f.message, null, true); }
+    await neu("lesen");
+  };
+  const karten = da.map((b) => {
+    const text = el("span", {}, b.was || "Noch ohne Beschreibung"), fuss = el("div", { class: "bildfuss" }, text, el("div", { class: "fussreihe" },
+      !fest && textknopf(b.was ? "Ändern" : "Beschreiben", async () => { const feld = el("input", { class: "feld", wert: b.was, maxlength: 300, "aria-label": "Was ist zu sehen?", placeholder: "Was ist zu sehen?" });
+        fuss.replaceChildren(el("form", { class: "knopfreihe", onsubmit: (e) => { e.preventDefault(); beschaeftigt(e.submitter, async () => { await aendern("bild_beschreiben", { pfad: n.pfad, id: b.id, was: feld.value }, "Beschreibung gespeichert."); await neu("lesen"); }); } }, feld, el("button", { class: "knopf du" }, "Speichern"))); feld.focus(); }),
+      textknopf("Löschen", async () => { if (await fragen("Bild löschen?", "Das Bild ist dann sofort und endgültig weg. Nur in älteren Sicherungen von Home Assistant kann es noch stecken.", "Löschen", "weg")) { await rufen("bild_loeschen", { pfad: n.pfad, id: b.id }); melden("Bild gelöscht."); await neu("lesen"); } })));
+    return bildkarte(b, fuss);
+  });
+  const teil = el("section", { class: "bildteil" }, karten.length ? el("div", { class: "bilder" }, karten) : null, !fest && el("div", { class: "knopfreihe" }, bildknopf(da.length ? "Noch ein Bild" : "Bild dazu", nimm)));
+  if (!fest) annehmen(teil, nimm);
+  return teil;
+}
+
+async function bilder() {
+  const [d] = await Promise.all([rufen("bilder"), ueberblick()]);
+  return [titelzeile("Bilder", d.bilder.length ? `${viele(d.bilder.length, "Bild", "Bilder")} aus deinen Notizen. Deine KIs finden sie über die Beschreibung.` : ""),
+    d.bilder.length ? el("div", { class: "bilder wand" }, d.bilder.map((b) => bildkarte(b, el("a", { href: wegZu(b.pfad) }, b.titel), b.was && el("span", { class: "klein" }, b.was))))
+      : el("p", { class: "leer" }, "Noch keine Bilder. Häng auf der Startseite oder in einer Notiz ein Bild an, zum Beispiel ein Bildschirmfoto oder das Typenschild eines Geräts.")];
+}
+
+/* --- Mehreres zurücknehmen ------------------------------------------------------------------------- */
+
+/** Zeigt zuerst, was sich ändert, und nimmt dann alles auf einmal zurück. */
+async function zuruecknehmen(wahl, titel) {
+  const v = await rufen("vorschau", wahl);
+  if (!v.notizen.length) { melden(v.offen.length ? "Das geht nicht mehr: An diesen Notizen wurde danach weitergeschrieben." : "Hier gibt es nichts mehr zurückzunehmen."); return; }
+  const gruppe = (kopf, liste) => (liste.length ? [el("h3", {}, `${kopf} (${liste.length})`), el("ul", {}, liste.slice(0, 40).map((t) => el("li", {}, t)), liste.length > 40 && el("li", {}, `und ${liste.length - 40} weitere`))] : null);
+  const nach = (w) => v.notizen.filter((n) => n.was === w).map((n) => n.titel);
+  const ja = await new Promise((fertig) => {
+    const d = el("dialog", { class: "vorschau", "aria-label": titel, onclose: () => { d.remove(); fertig(d.returnValue === "ja"); } }, el("h2", {}, titel),
+      el("p", {}, `Das nimmt ${viele(v.anzahl, "Änderung", "Änderungen")} zurück. Danach kannst du es dir immer noch anders überlegen.`),
+      el("div", { class: "rolle" }, gruppe("Verschwindet", nach("verschwindet")), gruppe("Kommt wieder", nach("kommt wieder")), gruppe("Bekommt den Stand von vorher", nach("bekommt den Stand von vorher")),
+        v.offen.length ? [gruppe("Bleibt, wie es ist", v.offen.map((o) => o.was.replace(/^[^:]*: /, ""))), el("p", { class: "klein" }, "Daran hat danach noch jemand weitergeschrieben. Das ginge sonst verloren.")] : null),
+      el("form", { method: "dialog", class: "knopfreihe" }, el("button", { class: "knopf du", value: "ja" }, "Zurücknehmen"), el("button", { class: "knopf", value: "" }, "Abbrechen")));
+    document.body.append(d);
+    d.showModal();
+  });
+  if (!ja) return;
+  await aendern("zuruecknehmen", { ...wahl, marke: v.marke }, `${viele(v.anzahl, "Änderung", "Änderungen")} zurückgenommen.`);
+  await zeigen();
+}
 
 /* --- Text mit anklickbaren Links --------------------------------------------------------------- */
 
@@ -212,15 +312,25 @@ function merkfeld(nachher, gehoertZu = null) {
   const text = el("textarea", { name: "text", placeholder: gehoertZu ? "Was gehört noch dazu?" : "Merk dir …", "aria-label": "Neuer Eintrag", rows: 1, required: true,
     onkeydown: (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.target.form.requestSubmit(); } });
   const tag = el("input", { type: "date", name: "ablauf", "aria-label": "Gilt bis", hidden: true });
+  const streifen = el("div", { class: "streifen", hidden: true });
+  let dateien = [];
+  const nimm = (neue) => { dateien = [...dateien, ...neue].slice(0, 12); malen(); };
+  const malen = () => { streifen.hidden = !dateien.length; text.required = !dateien.length;
+    streifen.replaceChildren(...dateien.map((d) => { const bild = el("img", { alt: d.name || "Bild", src: URL.createObjectURL(d), onload: () => URL.revokeObjectURL(bild.src) });
+      return el("button", { type: "button", title: "Wieder herausnehmen", "aria-label": `${d.name || "Bild"} wieder herausnehmen`, onclick: () => { dateien = dateien.filter((x) => x !== d); malen(); } }, bild); })); };
   const art = el("select", { name: "art", "aria-label": "Art des Eintrags", onchange: () => { tag.hidden = art.value !== "termin"; tag.required = !tag.hidden; } },
     Object.entries(ART_EINZELN).filter(([k]) => k !== "haus").map(([k, v]) => el("option", { value: k, selected: k === "wissen" }, v)));
-  return el("form", { class: "merken", onsubmit: (e) => {
+  const form = el("form", { class: "merken", onsubmit: (e) => {
     e.preventDefault();
-    beschaeftigt(e.submitter || e.target.querySelector("button"), async () => {
-      const n = await aendern("merken", { text: text.value, art: art.value, ablauf: tag.value || null, gehoert_zu: gehoertZu }, "Gemerkt. Alle KIs können es ab jetzt nachlesen.");
+    beschaeftigt(e.submitter || e.target.querySelector("button.du"), async () => {
+      const heute = HEUTE().toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" });
+      const n = await aendern("merken", { text: text.value.trim() || `Bild vom ${heute}`, art: art.value, ablauf: tag.value || null, gehoert_zu: gehoertZu }, dateien.length ? "Gemerkt, Bilder folgen …" : "Gemerkt. Alle KIs können es ab jetzt nachlesen.");
+      try { for (const d of dateien) await hochladen(n.pfad, d); if (dateien.length) melden("Gemerkt, mit Bild."); } catch (f) { melden(`Der Text ist gemerkt, aber: ${f.message}`, null, true); }
       await nachher(n);
     });
-  } }, text, el("div", { class: "wahl" }, art, tag), el("button", { class: "knopf du" }, "Merken"));
+  } }, text, streifen, el("div", { class: "wahl" }, art, tag, bildknopf("Bild dazu", nimm)), el("button", { class: "knopf du" }, "Merken"));
+  annehmen(form, nimm);
+  return form;
 }
 
 function sternkarte(karte, neuer = null) {
@@ -283,14 +393,15 @@ async function start(neuer = null) {
 
 /* --- Blog -------------------------------------------------------------------------------------- */
 
-function blogliste(ereignisse, mitTagen = true) {
+function blogliste(ereignisse, mitTagen = true, ganzeTage = false) {
   if (!ereignisse.length) return el("p", { class: "leer" }, "Noch nichts passiert. Sobald du oder eine KI etwas einträgt, steht es hier.");
   let letzter = "";
   const heute = HEUTE().toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
   return el("div", {}, ereignisse.flatMap((e) => {
     const [tag, uhr] = e.zeit.split(" "), aus = [];
     if (mitTagen && tag !== letzter) { letzter = tag; const [t, m, j] = tag.split(".");
-      aus.push(el("h2", { class: "tag" }, tag === heute ? "Heute" : new Date(+j, +m - 1, +t).toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" }))); }
+      const name = tag === heute ? "Heute" : new Date(+j, +m - 1, +t).toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
+      aus.push(el("div", { class: "tagzeile" }, el("h2", { class: "tag" }, name), ganzeTage && textknopf("Ganzen Tag zurücknehmen", () => zuruecknehmen({ tag: `${j}-${m}-${t}` }, `${name === "Heute" ? "Alles von heute" : `Alles vom ${name}`} zurücknehmen?`)))); }
     const stelle = el("div");
     const titel = /„(.*)“/.exec(e.satz), davor = titel ? e.satz.slice(0, titel.index + 1) : e.satz, danach = titel ? e.satz.slice(titel.index + 1 + titel[1].length) : "";
     aus.push(el("article", { class: "eintrag" }, wappen(e.wer), el("div", {},
@@ -307,14 +418,18 @@ async function unterschied(id) {
   return el("div", { class: "aenderung" }, zeilen.length ? zeilen.map((z) => el(z.neu ? "ins" : "del", {}, z.text)) : "Am Text selbst hat sich nichts geändert, nur an Einordnung, Datum oder Verweisen.");
 }
 
-async function blog() {
-  await ueberblick();
+async function blog(wer = "") {
+  const [, { tage }] = await Promise.all([ueberblick(), rufen("tage")]);
   let anzahl = 40;
-  const ort = el("div");
-  const laden = async () => { const { ereignisse } = await rufen("verlauf", { anzahl });
-    ort.replaceChildren(blogliste(ereignisse), ereignisse.length >= anzahl ? knopf("Ältere Einträge zeigen", async () => { anzahl += 80; await laden(); }) : ""); };
+  const ort = el("div"), je = {};
+  for (const t of tage) for (const [w, n] of Object.entries(t.je)) je[w] = (je[w] || 0) + n;
+  const wahl = el("select", { class: "feld", style: "width:auto", "aria-label": "Von wem?", onchange: () => gehe(wahl.value ? `#/blog/${encodeURIComponent(wahl.value)}` : "#/blog") },
+    el("option", { value: "" }, "Von allen"), Object.entries(je).sort((a, b) => b[1] - a[1]).map(([w, n]) => el("option", { value: w, selected: w === wer }, `${w === "Besitzer" ? "Von dir" : `Von ${w}`} (${n})`)));
+  const laden = async () => { const { ereignisse } = await rufen("verlauf", wer ? { anzahl, wer } : { anzahl });
+    ort.replaceChildren(blogliste(ereignisse, true, !wer), ereignisse.length >= anzahl ? knopf("Ältere Einträge zeigen", async () => { anzahl += 80; await laden(); }) : ""); };
   await laden();
-  return [titelzeile("Blog", "Alles, was du und deine KIs hier eintragen, der Reihe nach. Jeden Schritt kannst du zurücknehmen."), ort];
+  return [titelzeile("Blog", "Alles, was du und deine KIs hier eintragen, der Reihe nach. Jeden Schritt kannst du zurücknehmen, auch das Zurücknehmen.",
+    el("div", { class: "knopfreihe" }, wahl, wer && wer !== "Besitzer" && je[wer] && knopf(`Alles von ${wer} zurücknehmen`, () => zuruecknehmen({ wer }, `Alles von ${wer} zurücknehmen?`)))), ort];
 }
 
 /* --- Notizen wie ein Lexikon --------------------------------------------------------------------- */
@@ -340,10 +455,12 @@ async function notizen(art, wert) {
   const { notizen: gefunden } = await daten;
   const titel = { suche: `Suche nach „${wert}“`, art: ARTEN[wert], thema: `Thema: ${gross(wert || "")}`, archiv: "Archiv" }[art] || "Alle Notizen";
   const text = { archiv: "Abgelaufen, ersetzt oder lange nicht gebraucht. Kurzzeitnotizen werden hier nach einiger Zeit gelöscht, Langzeit nie von allein.",
-    suche: gefunden.length ? viele(gefunden.length, "Treffer", "Treffer") : "", art: wert === "haus" ? "Kommt automatisch aus Home Assistant und wird stündlich abgeglichen." : "" }[art];
+    art: wert === "haus" ? "Kommt automatisch aus Home Assistant und wird stündlich abgeglichen." : "" }[art];
   let liste;
   if (!gefunden.length) liste = el("p", { class: "leer" }, art === "suche" ? "Dazu steht hier nichts. Versuch ein anderes Wort, oder trag es selbst ein." : "Hier ist noch nichts.");
-  else if (art === "suche" || art === "archiv") liste = el("ul", { class: "treffer" }, gefunden.map(zeile));
+  else if (art === "suche") { const gut = gefunden.filter((n) => n.passt), rest = gefunden.filter((n) => !n.passt).slice(0, gut.length ? 6 : 12);
+    liste = [gut.length ? el("ul", { class: "treffer" }, gut.map(zeile)) : el("p", { class: "leer" }, "Genau dazu steht hier nichts."), rest.length ? el("section", { class: "aehnlich" }, el("h2", {}, gut.length ? "Vielleicht auch" : "Vielleicht hilft das weiter"), el("ul", { class: "treffer" }, rest.map(zeile))) : null]; }
+  else if (art === "archiv") liste = el("ul", { class: "treffer" }, gefunden.map(zeile));
   else {
     const je = new Map(), vergleich = new Intl.Collator("de");
     for (const n of gefunden.sort((a, b) => vergleich.compare(a.titel, b.titel))) { const b = n.titel.normalize("NFD")[0].toUpperCase(), k = /[A-Z]/.test(b) ? b : "0–9"; je.set(k, [...(je.get(k) || []), n]); }
@@ -372,6 +489,7 @@ async function notiz(pfad, ansicht = "lesen") {
     knopf("Löschen", async () => { if (await fragen("Notiz löschen?", `„${n.titel}“ verschwindet aus dem Archiv. Über den Blog kannst du das noch zurücknehmen.`, "Löschen", "weg")) { await aendern("loeschen", { pfad: n.pfad }, "Gelöscht."); gehe("#/notizen/archiv"); } }, "weg")]
     : [n.zustand.startsWith("veraltet") && tat("Stimmt noch", "bestaetigen", {}, "Als aktuell bestätigt.", "du"),
       !n.eigenes && (n.dauer === "kurz" ? tat("Für immer behalten", "behalten", { dauerhaft: true }, "Bleibt jetzt in der Langzeit.") : tat("Darf verfallen", "behalten", { dauerhaft: false }, "Verfällt, wenn es niemand mehr braucht.")),
+      n.vertraulich ? tat("Nicht mehr verbergen", "vertraulich", { ja: false }, "Wieder für alle KIs sichtbar.") : n.fuer_technik && tat("Vor fremden KIs verbergen", "vertraulich", { ja: true }, "Verborgen. Claude und ChatGPT sehen sie weiter."),
       tat("Ins Archiv", "archivieren", {}, "Ins Archiv gelegt.", "", "#/notizen")];
   const zeilen = [["Art", ART_EINZELN[n.art] || n.art],
     ["Eingetragen von", haus ? "Home Assistant, automatisch" : `${wername(n.wer) === "Du" ? "dir" : n.wer}${n.projekt ? `, Projekt ${n.projekt}` : ""}`],
@@ -379,11 +497,13 @@ async function notiz(pfad, ansicht = "lesen") {
     n.sicherheit === "vermutung" && ["Wie sicher?", "Nur eine Vermutung"], n.zustand.startsWith("veraltet") && ["Achtung", "Könnte veraltet sein. Bitte kurz prüfen."], archiviert && ["Im Archiv, weil", n.archiv_grund],
     n.ablauf && ["Gilt bis", schoen(n.ablauf)],
     !haus && !eingang && ["Bleibt", n.verfaellt ? `${archiviert ? "im Archiv bis" : n.art === "termin" ? "bis" : "bis"} ${schoen(n.verfaellt)}${n.art === "termin" ? "" : ", länger, wenn es jemand öffnet"}` : `für immer${n.langzeit_grund ? `. ${gross(n.langzeit_grund)}` : ""}`],
+    n.vertraulich && ["Verborgen", "Fremde KIs, die nur Technik sehen dürfen, finden diese Notiz nicht."],
     n.nutzung.anzahl > 0 && ["Geöffnet", n.nutzung.anzahl === 1 ? "einmal" : `${n.nutzung.anzahl} Mal`]].filter(Boolean);
   const verweis = (titel, liste) => (liste.length ? el("section", {}, el("h3", {}, titel), el("ul", {}, liste.map((v) => el("li", {}, el("a", { href: wegZu(v.pfad) }, v.titel))))) : null);
   const zusatz = el("div");
   return [el("article", { class: "artikel" }, kopf,
     el("div", { class: "text" }, n.warnung && el("p", { class: "fall warnung" }, n.warnung), n.kurz && !n.inhalt.replace(/\s+/g, " ").startsWith(n.kurz.slice(0, 60)) ? el("p", { class: "auftakt" }, n.kurz) : null, setzen(n.inhalt, n.links),
+      bildteil(n, haus || archiviert || eingang, neu),
       haus && el("p", {}, knopf("Eigene Notiz dazu schreiben", () => zusatz.replaceChildren(el("div", { class: "himmel", style: "margin:1rem 0 0" }, merkfeld((neue) => { gehe(wegZu(neue.pfad)); }, [n.pfad]))))), zusatz,
       el("div", { class: "verweise" }, verweis("Gehört zusammen", n.verwandt), verweis("Wird erwähnt in", n.erwaehnt),
         n.schlagworte.length ? el("section", {}, el("h3", {}, "Themen"), el("div", { class: "marken" }, n.schlagworte.map((s) => el("a", { href: wegThema(s) }, gross(s))))) : null)),
@@ -427,8 +547,10 @@ async function kis() {
   const nochmal = (aktion, daten, text) => async () => { await rufen(aktion, daten); melden(text); await zeigen(); };
   return [titelzeile("KIs", "Nur wer hier steht, kommt an deine Notizen. Alle anderen werden abgewiesen."),
     el("section", { class: "abschnitt" }, d.kis.length ? d.kis.map((k) => el("div", { class: `zugang ${k.gesperrt ? "gesperrt" : ""}` }, wappen(k.name),
-      el("div", {}, el("strong", {}, k.name), el("p", { class: "klein" }, k.gesperrt ? "gesperrt, kommt nicht hinein" : `zuletzt hier: ${seitZeit(k.zuletzt)}`)),
-      el("div", { class: "knopfreihe" }, el("select", { class: "feld", style: "width:auto", "aria-label": `Was darf ${k.name}?`, onchange: (e) => nochmal("ki_recht", { id: k.id, rolle: e.target.value }, "Geändert.")().catch((f) => melden(f.message, null, true)) }, Object.entries(RECHTE).map(([r, t]) => el("option", { value: r, selected: r === k.rolle }, t))),
+      el("div", {}, el("strong", {}, k.name), el("p", { class: "klein" }, k.gesperrt ? "gesperrt, kommt nicht hinein" : `zuletzt hier: ${seitZeit(k.zuletzt)}`,
+        d.spuren[k.name] ? [", ", el("a", { href: `#/blog/${encodeURIComponent(k.name)}` }, viele(d.spuren[k.name], "Änderung", "Änderungen"))] : "")),
+      el("div", { class: "knopfreihe" }, el("select", { class: "feld", style: "width:auto", "aria-label": `Was sieht ${k.name}?`, onchange: (e) => nochmal("ki_bereich", { id: k.id, bereich: e.target.value }, "Geändert.")().catch((f) => melden(f.message, null, true)) }, Object.entries(BEREICHE).map(([r, t]) => el("option", { value: r, selected: r === k.bereich }, t))),
+        el("select", { class: "feld", style: "width:auto", "aria-label": `Was darf ${k.name}?`, onchange: (e) => nochmal("ki_recht", { id: k.id, rolle: e.target.value }, "Geändert.")().catch((f) => melden(f.message, null, true)) }, Object.entries(RECHTE).map(([r, t]) => el("option", { value: r, selected: r === k.rolle }, t))),
         knopf(k.gesperrt ? "Entsperren" : "Sperren", nochmal("ki_sperren", { id: k.id, gesperrt: !k.gesperrt }, k.gesperrt ? `${k.name} darf wieder hinein.` : `${k.name} ist ausgesperrt.`)),
         knopf("Entfernen", async () => { if (await fragen(`${k.name} entfernen?`, "Die KI muss sich danach neu verbinden. Ihre Notizen bleiben erhalten.", "Entfernen", "weg")) await nochmal("ki_entfernen", { id: k.id }, "Entfernt.")(); }, "weg")))) : el("p", { class: "leer" }, "Noch ist keine KI verbunden.")),
     el("div", { class: "zweispaltig" }, el("section", { class: "abschnitt" }, el("h2", {}, "KI verbinden"), kopplung(d)),
@@ -441,10 +563,16 @@ function kopplung(d) {
   const kopieren = (text) => textknopf("Kopieren", async () => { try { await navigator.clipboard.writeText(text); melden("Kopiert."); } catch { melden("Kopieren ging nicht. Markiere den Text und kopiere ihn von Hand.", null, true); } });
   const netz = { aus: ["Damit Claude und ChatGPT dich von außen erreichen, schalte in den Einstellungen dieser App „Fernzugriff“ ein und starte sie neu."], startet: ["Der Fernzugriff startet gerade. Lade die Seite in einer Minute neu."],
     anmelden: ["Der Fernzugriff braucht einmal deine Zustimmung bei Tailscale.", "Bei Tailscale zustimmen"], freigabe: ["Tailscale möchte die Freigabe nach außen (Funnel) einmal bestätigt haben.", "Freigabe bestätigen"] }[d.netz.zustand];
-  const wahl = rolle("r-code"), wahl2 = rolle("r-schluessel"), name = el("input", { class: "feld", placeholder: "Name, zum Beispiel Claude am PC", "aria-label": "Name des Programms", style: "max-width:20rem" });
+  const sicht = el("select", { class: "feld", style: "width:auto;margin:.4rem .6rem .4rem 0", "aria-label": "Was sieht sie?" }, Object.entries(BEREICHE).map(([r, t]) => el("option", { value: r, selected: r === "technik" }, t)));
+  const wahl3 = rolle("r-andere"), andere = el("input", { type: "checkbox", id: "andere", onchange: () => { fremd.hidden = !andere.checked; eigen.hidden = andere.checked; } });
+  wahl3.value = "lesen";
+  const fremd = el("div", { hidden: true }, wahl3, sicht, el("p", { class: "klein" }, `Was eine KI liest, landet bei ihrem Anbieter. „Nur Technik“ sind gerade ${viele(d.technik, "Notiz", "Notizen")} über Geräte, Lösungen und dein Haus. Vorlieben, Projekte, Termine, Entscheidungen und deine eigenen Einträge bleiben verborgen.`));
+  const wahl = rolle("r-code"), eigen = el("span", {}, wahl), wahl2 = rolle("r-schluessel"), name = el("input", { class: "feld", placeholder: "Name, zum Beispiel Claude am PC", "aria-label": "Name des Programms", style: "max-width:20rem" });
   return el("div", { class: "kopplung" },
-    d.adresse ? el("ol", {}, el("li", {}, el("p", {}, "Trag diese Adresse in Claude oder ChatGPT als eigenen Connector ein:"), el("span", { class: "adresse" }, `${d.adresse}/mcp`), kopieren(`${d.adresse}/mcp`)),
-      el("li", {}, el("p", {}, "Hol dir hier einen Code. Er gilt zehn Minuten und genau einmal."), wahl, knopf("Code erzeugen", async () => { const c = await rufen("code", { rolle: wahl.value }); ausgabe.replaceChildren(el("p", { class: "code" }, c.code)); }, "du"), ausgabe),
+    d.adresse ? el("ol", {}, el("li", {}, el("p", {}, "Trag diese Adresse in der KI als eigenen Connector ein:"), el("span", { class: "adresse" }, `${d.adresse}/mcp`), kopieren(`${d.adresse}/mcp`)),
+      el("li", {}, el("p", {}, "Hol dir hier einen Code. Er gilt zehn Minuten und genau einmal."),
+        el("label", { class: "haken" }, andere, "Es ist eine andere KI, nicht Claude oder ChatGPT"), fremd, eigen,
+        knopf("Code erzeugen", async () => { const c = await rufen("code", andere.checked ? { rolle: wahl3.value, bereich: sicht.value, andere: true } : { rolle: wahl.value }); ausgabe.replaceChildren(el("p", { class: "code" }, c.code)); }, "du"), ausgabe),
       el("li", {}, "Tipp den Code auf der Seite ein, die sich beim Verbinden öffnet.")) : [el("p", {}, netz?.[0]), d.netz.link && /^https:\/\/([\w-]+\.)*tailscale\.com\//.test(d.netz.link) && el("a", { class: "knopf du", href: d.netz.link, target: "_blank", rel: "noopener noreferrer", style: "margin-top:.8rem" }, netz?.[1] || "Öffnen")],
     el("details", { style: "margin-top:1.25rem" }, el("summary", {}, "Programm im Heimnetz verbinden"), el("p", { class: "klein" }, `Zum Beispiel Claude Code. Adresse: http://DEIN-HOME-ASSISTANT:${d.port}/mcp`),
       el("div", { class: "knopfreihe", style: "margin-top:.7rem" }, name, wahl2, knopf("Schlüssel erzeugen", async () => { const s = await rufen("schluessel", { name: name.value || "Programm im Heimnetz", rolle: wahl2.value });
@@ -472,8 +600,9 @@ async function auswertung() {
     s.taeglich.length ? el("section", { class: "abschnitt" }, el("h2", {}, "So wächst der Speicher"), saeulen(s.taeglich)) : null,
     el("div", { class: "zweispaltig" }, el("section", { class: "abschnitt" }, el("h2", {}, "Welche KI nutzt BobNet?"), Object.keys(s.je_ki).length ? nutzer(s.je_ki) : el("p", { class: "leer" }, "In diesem Zeitraum niemand."), el("h2", { style: "margin:1.75rem 0 .8rem" }, "Welches Projekt?"), Object.keys(s.je_projekt).length ? nutzer(s.je_projekt) : el("p", { class: "leer" }, "Noch keines.")),
       el("div", {}, haeufig("Gesucht, aber nicht gefunden", s.suchen_ohne_treffer.map((x) => [x.frage, x.anzahl]), "Bisher wurde alles gefunden."), haeufig("Am häufigsten geöffnet", s.oft_geoeffnet.map((x) => [x.titel || x.pfad, x.anzahl, wegZu(x.pfad)]), "Noch hat niemand eine Notiz geöffnet."))),
+    s.regeln_ausgelassen.length ? haeufig("Regeln ausgelassen", s.regeln_ausgelassen.map((x) => [`${x.wer}${x.projekt === "ohne Angabe" ? "" : `, ${x.projekt}`}: ${x.was}`, x.anzahl]), "") : null,
     el("div", { class: "zweispaltig" }, haeufig("Abgelehnt, und warum", s.ablehnungen.map((x) => [x.grund.replace(/^[^:]*: /, ""), x.anzahl]), "Es wurde nichts abgelehnt."), haeufig("Fehler", s.fehler.map((x) => [`${x.zeit}, ${x.werkzeug}: ${x.grund}`, 1]), "Keine Fehler.")),
-    heute ? el("section", { class: "abschnitt" }, el("h2", {}, "Platz auf der Platte"), el("p", {}, `Notizen ${groesse(heute.bytes_notizen)}, Verlauf ${groesse(heute.bytes_verlauf)}, Suchindex ${groesse(heute.bytes_suchindex)}, Suchmodell ${groesse(heute.bytes_suchmodell)}. Frei sind noch ${groesse(heute.bytes_frei)}.`)) : null,
+    heute ? el("section", { class: "abschnitt" }, el("h2", {}, "Platz auf der Platte"), el("p", {}, `Notizen ${groesse(heute.bytes_notizen)}, Verlauf ${groesse(heute.bytes_verlauf)}, Bilder ${groesse(heute.bytes_bilder)}, Suchindex ${groesse(heute.bytes_suchindex)}, Suchmodell ${groesse(heute.bytes_suchmodell)}. Frei sind noch ${groesse(heute.bytes_frei)}.`)) : null,
     el("details", {}, el("summary", {}, "Debug-Log ansehen"), el("p", { class: "klein", style: "margin-bottom:.6rem" }, `Bleibt auf deinem Gerät. Suchtexte verschwinden nach ${s.suchtexte_tage} Tagen, der Rest nach ${s.log_tage}. Notiztexte stehen nie darin.`),
       tabelle(["Wann", "Wer", "Was", "Dauer", "Ergebnis"], s.letzte.map((z) => [new Date(z.zeit * 1000).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }), `${z.wer}${z.projekt ? ` (${z.projekt})` : ""}`, `${z.werkzeug}${z.frage ? `: ${z.frage}` : ""}`, `${Math.round(z.ms)} ms`, z.ergebnis === "ok" ? (z.treffer === null ? "ok" : viele(z.treffer, "Treffer", "Treffer")) : z.grund]), false))];
 }
@@ -500,8 +629,10 @@ async function mehr() {
   const h = stand.haus, name = el("input", { class: "feld", placeholder: "Name, zum Beispiel: Vor dem Testbetrieb", "aria-label": "Name des Sicherungspunkts", style: "max-width:22rem" });
   const regel = (k, titel, text) => { const feld = el("textarea", { class: "feld", rows: 12, "aria-label": titel, wert: regeln[k] });
     return el("details", {}, el("summary", {}, titel), el("p", { class: "klein", style: "margin-bottom:.6rem" }, text), feld, el("p", { style: "margin-top:.7rem" }, knopf("Regeln speichern", async () => { await aendern("regeln_setzen", { name: k, text: feld.value }, "Regeln gespeichert."); }, "du"))); };
-  return [titelzeile("Mehr"), el("section", { class: "abschnitt nurmobil" }, el("div", { class: "knopfreihe" }, el("a", { class: "knopf", href: "#/kis" }, "KIs"), el("a", { class: "knopf", href: "#/auswertung" }, "Auswertung"), el("a", { class: "knopf", href: "#/notizen/archiv" }, "Archiv"))),
+  return [titelzeile("Mehr"), el("section", { class: "abschnitt nurmobil" }, el("div", { class: "knopfreihe" }, el("a", { class: "knopf", href: "#/kis" }, "KIs"), el("a", { class: "knopf", href: "#/auswertung" }, "Auswertung"), el("a", { class: "knopf", href: "#/bilder" }, "Bilder"), el("a", { class: "knopf", href: "#/notizen/archiv" }, "Archiv"))),
     el("section", { class: "abschnitt" }, el("h2", {}, "Regeln für deine KIs"), el("p", { style: "margin-bottom:.5rem" }, "Jede KI liest sie, ändern kannst nur du."), regel("Regeln", "Die ganze Liste", "Liest jede KI einmal pro Gespräch."), regel("Kurzregeln", "Die Kurzfassung", "Für kleinere KIs, geht bei jeder Verbindung mit.")),
+    el("section", { class: "abschnitt" }, el("h2", {}, "Sicherung"), el("p", {}, "Sichert Home Assistant deine Apps, ist BobNet mit allem dabei: Notizen, Bilder und der ganze Verlauf. Der Verlauf merkt sich nur, was sich ändert, und bleibt deshalb klein."),
+      el("p", { style: "margin-top:.5rem" }, "Einzelne Schritte, ganze Tage oder alles von einer KI nimmst du im ", el("a", { href: "#/blog" }, "Blog"), " zurück. Auch das Zurücknehmen steht im Verlauf und lässt sich zurücknehmen.")),
     el("section", { class: "abschnitt" }, el("h2", {}, "Sicherungspunkte"), el("p", { style: "margin-bottom:.8rem" }, "Ein Sicherungspunkt merkt sich den ganzen Speicher. Du kannst jederzeit dorthin zurück, und auch das lässt sich wieder zurücknehmen."),
       el("div", { class: "knopfreihe" }, name, knopf("Sicherungspunkt setzen", async () => { await rufen("punkt", { name: name.value }); melden("Sicherungspunkt gesetzt."); await zeigen(); }, "du")),
       punkte.length ? el("ul", { class: "projekte", style: "margin-top:.8rem" }, punkte.map((p) => el("li", { class: "knopfreihe", style: "justify-content:space-between" }, el("span", {}, el("strong", {}, p.name), el("span", { class: "klein" }, ` ${p.zeit} Uhr`)),
@@ -536,7 +667,7 @@ async function zeichnen(seite) {
   }
 }
 
-const SEITEN = { start: () => start(), blog, notizen, notiz, klaeren, kis, auswertung, mehr };
+const SEITEN = { start: () => start(), blog, bilder, notizen, notiz, klaeren, kis, auswertung, mehr };
 async function zeigen() {
   const [, name = "start", ...rest] = weg().split("/");
   const teile = rest.map((t) => { try { return decodeURIComponent(t); } catch { return t; } });

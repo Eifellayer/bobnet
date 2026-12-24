@@ -27,6 +27,7 @@ Diese Bausteine liegen nicht in diesem Repository. Home Assistant holt sie beim 
 | Starlette, Uvicorn | BSD-3-Clause |
 | python-multipart | Apache-2.0 |
 | PyYAML | MIT |
+| Pillow | MIT-CMU |
 
 Dazu kommen kleinere Python-Pakete, die diese Bausteine mitbringen. Sie stehen unter MIT, BSD, Apache-2.0, ISC, PSF, Unlicense oder MPL-2.0 (certifi und tqdm, unverändert verwendet).
 
@@ -43,4 +44,4 @@ Dann verteilst du auch die heruntergeladenen Bausteine. Lege ihre Lizenztexte be
 
 ## Namen
 
-Claude, ChatGPT, Home Assistant und Tailscale sind Namen ihrer jeweiligen Inhaber. BobNet ist ein privates Projekt und gehört zu keinem von ihnen.
+Claude, ChatGPT, Gemini, Grok, Home Assistant und Tailscale sind Namen ihrer jeweiligen Inhaber. BobNet ist ein privates Projekt und gehört zu keinem von ihnen.

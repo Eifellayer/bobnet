@@ -29,9 +29,34 @@ Programme im Heimnetz, zum Beispiel Claude Code, verbindest du mit einem Schlüs
 - **Darf vorschlagen, du gibst frei:** neue Einträge warten unter **Zu klären** auf dich. Andere KIs sehen sie erst danach.
 - **Darf lesen und schreiben:** trägt direkt ein.
 
+Dazu wählst du, was eine KI sieht:
+
+- **Sieht alles.**
+- **Sieht nur Technik:** Geräte, gelöste Probleme, Wissen, Versionen und dein Haus. Vorlieben, Projekte, Termine, Entscheidungen und deine eigenen Einträge findet sie nicht. Einzelne Notizen verbirgst du mit **Vor fremden KIs verbergen**.
+
+Willst du eine andere KI ausprobieren, trag ihren Dienst in den Einstellungen unter **Erlaubte Dienste** ein. Hake auf der Seite **KIs** „Es ist eine andere KI“ an und wähle, was sie darf und sieht. Eine neue KI darf höchstens 40 Mal pro Stunde schreiben, Claude und ChatGPT 300 Mal.
+
 Keine KI kann endgültig löschen, die Regeln ändern oder etwas in Home Assistant steuern. Was eine KI liest, geht an ihren Anbieter. Schreib deshalb nichts hinein, was dort nicht hin soll.
 
 **Hat eine KI schon Zugriff auf deinen Server?** Dann gib ihr trotzdem einen eigenen Zugang mit Code. Nur so steht im Blog, was sie eingetragen hat, und nur so gelten ihre Rechte. Auf deiner BobNet-Seite kann sie ohne Browser nur nachsehen. Ganz aussperren lässt sie sich nicht: Wer Home Assistant voll steuern darf, kommt auch an die Dateien von BobNet.
+
+## Was BobNet selbst durchsetzt
+
+Regeln stehen nicht nur auf dem Papier. Vor dem ersten Eintrag muss eine KI den Einstieg gelesen haben. Vor einer neuen Notiz muss sie nachgesehen haben, ob es schon etwas dazu gibt, sonst sucht BobNet selbst und zeigt ihr die Treffer. Wer einen Schritt auslässt, steht in der **Auswertung**.
+
+Nicht erzwingen lässt sich, dass eine KI überhaupt an BobNet denkt, alles Wichtige einträgt oder Widersprüche bemerkt.
+
+## Zurücknehmen und sichern
+
+Im **Blog** nimmst du einen einzelnen Schritt, einen ganzen Tag oder alles von einer KI zurück. BobNet zeigt vorher, was sich ändert. Hat danach jemand an einer Notiz weitergeschrieben, bleibt sie unverändert und wird genannt. Das Zurücknehmen ist selbst ein Schritt im Blog und lässt sich zurücknehmen.
+
+Sichert Home Assistant deine Apps, ist BobNet mit Notizen, Bildern und Verlauf dabei. Der Verlauf merkt sich nur Änderungen und bleibt klein. Suchmodell und Suchindex fehlen absichtlich in der Sicherung, BobNet baut sie nach dem Zurückspielen neu auf.
+
+## Bilder
+
+Häng Bilder beim Merken oder in einer Notiz an, auch mit Einfügen, Hineinziehen oder der Handykamera. BobNet verkleinert sie und entfernt Ort und Kameradaten. Schreib dazu, was zu sehen ist, denn die KIs finden Bilder nur über den Text.
+
+Bilder liegen neben den Notizen, nicht im Verlauf. Gelöschte Bilder sind sofort weg, nur in älteren Sicherungen können sie noch stecken. Achte auf Passwörter oder Kontodaten im Bild: In Texten weist BobNet sie ab, in Bildern kann es sie nicht erkennen. Wie viel Platz Bilder bekommen, steht in den Einstellungen.
 
 ## Kurzzeit und Langzeit
 
@@ -49,7 +74,7 @@ Mit **Gerätedaten übernehmen** legt BobNet Notizen über Räume, Geräte, Auto
 
 ## Wo liegen die Notizen?
 
-Im Ordner `addon_configs`, Unterordner mit `bobnet` im Namen, darin `notizen`. Du erreichst ihn zum Beispiel über Samba und kannst ihn auch mit Obsidian öffnen. Die Notizen sind in den Backups von Home Assistant enthalten, wenn du BobNet mitsicherst.
+Im Ordner `addon_configs`, Unterordner mit `bobnet` im Namen, darin `notizen` und `bilder`. Du erreichst ihn zum Beispiel über Samba und kannst ihn auch mit Obsidian öffnen. Die Notizen sind in den Backups von Home Assistant enthalten, wenn du BobNet mitsicherst.
 
 ## Auswertung und Debug-Log
 

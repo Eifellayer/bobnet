@@ -35,6 +35,9 @@ configuration:
   suchtexte_tage:
     name: Suchtexte aufheben (Tage)
     description: Wonach gesucht wurde, verschwindet nach dieser Zeit aus dem Log.
+  bilder_mb:
+    name: Platz für Bilder (MB)
+    description: Bilder stecken in jeder Sicherung. Ist der Platz voll, nimmt BobNet keine neuen Bilder an. 0 schaltet Bilder aus.
   erlaubte_dienste:
     name: Erlaubte Dienste
     description: Nur KIs dieser Anbieter dürfen sich über das Internet anmelden.

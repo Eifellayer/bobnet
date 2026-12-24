@@ -1,5 +1,33 @@
 # Änderungen
 
+## 0.2.0
+
+**Zurücknehmen**
+
+- Im Blog lässt sich jetzt ein ganzer Tag oder alles von einer KI auf einmal zurücknehmen. Vorher siehst du, was sich ändert.
+- Hat danach noch jemand an einer Notiz weitergeschrieben, bleibt sie, wie sie ist, und wird genannt. Auch das Zurücknehmen lässt sich zurücknehmen.
+
+**Regeln, an denen keine KI mehr vorbeikommt**
+
+- Schreiben geht erst, wenn die KI im selben Projekt die Regeln und den Einstieg gelesen hat. Hat sie nicht nachgesehen, ob es schon etwas gibt, macht BobNet das selbst und zeigt ihr die Treffer, bevor doppelt gespeichert wird.
+- Obergrenze für Schreibzugriffe pro Stunde, niedriger für neue KIs.
+- Die Auswertung zeigt, wer Schritte ausgelassen hat.
+
+**Neue KIs beginnen klein**
+
+- Zusätzlich zu „lesen“ und „schreiben“ gibt es „sieht nur Technik“. Vorlieben, Projekte, Termine, Entscheidungen und deine eigenen Einträge bleiben für solche KIs verborgen. Einzelne Notizen lassen sich zusätzlich verbergen.
+- Ein unbekannter Dienst bekommt ohne ausdrückliche Wahl nur Leserecht auf Technik. Bestehende Zugänge behalten ihre Rechte.
+
+**Bilder**
+
+- Bilder lassen sich beim Merken und in jeder Notiz anhängen, auch per Einfügen, Hineinziehen oder vom Handy. Ort und Kameradaten werden dabei entfernt.
+- KIs können Bilder ansehen und, wenn ihr Programm das kann, selbst anhängen.
+
+**Suche**
+
+- „passt“ steht nur noch bei Treffern, die wirklich etwas mit der Frage zu tun haben. Der Name des Besitzers allein reicht nicht mehr.
+- Der Einstieg nennt alle Projekte.
+
 ## 0.1.6
 
 - Unauthentifizierte GET-Vorprüfungen auf /mcp erhalten ebenso wie HEAD/POST die OAuth-Challenge; authentifizierte GET-Anfragen bleiben beim MCP-Transport.

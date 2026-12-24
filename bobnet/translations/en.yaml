@@ -35,6 +35,9 @@ configuration:
   suchtexte_tage:
     name: Keep search texts for (days)
     description: What was searched for disappears from the log after this time.
+  bilder_mb:
+    name: Space for images (MB)
+    description: Images are part of every backup. When the space is used up, BobNet accepts no new images. 0 turns images off.
   erlaubte_dienste:
     name: Allowed services
     description: Only AIs from these providers can sign in over the internet.

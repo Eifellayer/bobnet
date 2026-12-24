@@ -14,6 +14,7 @@ from typing import Any
 
 GRENZE = 50_000
 WERKZEUGE_LESEN = ("start", "suchen", "lesen", "verwalten: liste", "verwalten: dubletten", "verwalten: veraltete", "verwalten: auswertung")
+ABLAUF = "Ablauf: "  # So beginnt der Grund, wenn eine KI einen Pflichtschritt ausgelassen hat.
 ZEICHEN_JE_TOKEN = 3  # vorsichtige Schätzung für deutschen Text
 
 
@@ -50,6 +51,15 @@ class Logbuch:
                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", time.time(), wer[:60], projekt[:60], werkzeug[:40], round(ms, 1), ergebnis, grund[:300],
                 treffer, woertlich, json.dumps((pfade or [])[:15], ensure_ascii=False), frage[:300], suche, zeichen, zeichen_rein)
 
+    def starts(self, wer: str, seit: float) -> set[str]:
+        """Für welche Projekte hat dieser Zugang seither die Regeln gelesen? "" = ohne Angabe."""
+        return {z["projekt"] for z in self._x("SELECT DISTINCT projekt FROM log WHERE zeit>=? AND wer=? AND werkzeug='start' AND ergebnis='ok'", seit, wer[:60])}
+
+    def geschrieben(self, wer: str, seit: float) -> int:
+        """Gelungene Schreibzugriffe, für die Obergrenze je Stunde."""
+        return self._x("SELECT COUNT(*) AS n FROM log WHERE zeit>=? AND wer=? AND ergebnis='ok' AND werkzeug NOT IN "
+                       f"({','.join('?' * len(WERKZEUGE_LESEN))})", seit, wer[:60], *WERKZEUGE_LESEN)[0]["n"]
+
     def aufraeumen(self) -> None:
         jetzt = time.time()
         self._x("UPDATE log SET frage='' WHERE frage!='' AND zeit < ?", jetzt - self.suchtexte_tage * 86400)
@@ -79,6 +89,7 @@ class Logbuch:
         gruende: Counter[str] = Counter()
         leer: Counter[str] = Counter()
         aehnlich: Counter[str] = Counter()
+        ausgelassen: Counter[tuple[str, str, str]] = Counter()
         fehler: list[dict[str, str]] = []
         for z in zeilen:
             art = "gelesen" if z["werkzeug"] in WERKZEUGE_LESEN else "geschrieben"
@@ -97,7 +108,9 @@ class Logbuch:
                     leer[text] += 1
                 elif not z["woertlich"]:
                     aehnlich[text] += 1
-            if z["ergebnis"] == "abgelehnt":
+            if (z["grund"] or "").startswith(ABLAUF):
+                ausgelassen[(z["wer"], z["projekt"] or "ohne Angabe", z["grund"].removeprefix(ABLAUF))] += 1
+            elif z["ergebnis"] == "abgelehnt":
                 gruende[f"{z['werkzeug']}: {z['grund'].removeprefix('Abgelehnt: ')}"] += 1
             elif z["ergebnis"] == "fehler":
                 fehler.append({"zeit": time.strftime("%d.%m.%Y %H:%M", time.localtime(z["zeit"])), "werkzeug": z["werkzeug"],
@@ -117,6 +130,7 @@ class Logbuch:
             "suchen_ohne_treffer": [{"frage": f, "anzahl": n} for f, n in leer.most_common(20)],
             "suchen_nur_aehnlich": [{"frage": f, "anzahl": n} for f, n in aehnlich.most_common(20)],
             "ablehnungen": [{"grund": g, "anzahl": n} for g, n in gruende.most_common(20)], "fehler": fehler[-20:],
+            "regeln_ausgelassen": [{"wer": w, "projekt": p, "was": g, "anzahl": n} for (w, p, g), n in ausgelassen.most_common(20)],
             "oft_geoeffnet": [{"pfad": p, "anzahl": n} for p, n in geoeffnet.most_common(10)],
             "oft_gefunden": [{"pfad": p, "anzahl": n} for p, n in gefunden.most_common(10)],
         }

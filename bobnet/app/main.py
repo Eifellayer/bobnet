@@ -18,13 +18,14 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Re
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 import einstellungen
+from bilder import MAX_BYTES, Annahme
 from einstellungen import DATEN, LAUF, PORT_MCP, PORT_SEITE, VERSION
 from logbuch import Logbuch
 from mcp_entdeckung import OAuthEntdeckung
 from seite import seite_bauen
-from speicher import HAUS, Speicher
+from speicher import HAUS, Ablehnung, Speicher
 from werkzeuge import bauen
-from zugang import NurSchluessel, Tor, UMFANG, Zugaenge, dienstname
+from zugang import NurSchluessel, Tor, UMFANG, Zugaenge, dienstname, vertraut
 
 log = logging.getLogger("main")
 
@@ -33,7 +34,7 @@ KOPF = {"Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy
         "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"}
 
 
-def koppelseite(name: str, ziel: str, kennung: str, fehler: str = "", fertig: bool = False) -> str:
+def koppelseite(name: str, ziel: str, kennung: str, fehler: str = "", fertig: bool = False, neu: bool = False) -> str:
     e = html.escape
     formular = "" if fertig else f"""
 <form method="post" action="koppeln"><input type="hidden" name="v" value="{e(kennung)}">
@@ -42,6 +43,9 @@ def koppelseite(name: str, ziel: str, kennung: str, fehler: str = "", fertig: bo
 <button>Verbinden</button></form>
 <p class="klein">Den Code bekommst du in Home Assistant unter BobNet, Bereich „KIs“. Hast du diese Seite nicht selbst geöffnet, schließ sie einfach.</p>"""
     text = "" if fertig else f"<p><b>{e(name)}</b> möchte auf dein BobNet zugreifen, den gemeinsamen Speicher deiner KIs. Danach geht es zurück zu <b>{e(ziel)}</b>.</p>"
+    if neu and not fertig:
+        text += ("<p class='klein'>Neue KI: Sie bekommt nur dann mehr als „Technik lesen“, wenn du beim Code „Eine andere KI“ gewählt hast. "
+                 "Alles, was sie liest, geht an ihren Anbieter.</p>")
     return f"""<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>BobNet verbinden</title><style>
 :root{{color-scheme:light dark}}body{{margin:0;min-height:100vh;display:grid;place-items:center;font:17px/1.5 system-ui,sans-serif;
@@ -54,31 +58,61 @@ button{{width:100%;margin-top:1rem;padding:.85rem;border:0;border-radius:.75rem;
 
 
 class Waechter:
-    """Schreibt Abweisungen ins Protokoll und begrenzt die Größe von Anfragen."""
+    """Schreibt Abweisungen und gescheiterte Anfragen ins Protokoll und begrenzt die Größe von Anfragen."""
 
     GRENZE = 400_000
 
-    def __init__(self, app: ASGIApp, zugaenge: Zugaenge) -> None:
-        self.app, self.zugaenge = app, zugaenge
+    def __init__(self, app: ASGIApp, zugaenge: Zugaenge, logbuch: Logbuch) -> None:
+        self.app, self.zugaenge, self.logbuch = app, zugaenge, logbuch
+        self.gemeldet: list[float] = []
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
         kopf = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
+        anfang, mcp = time.perf_counter(), scope["path"].rstrip("/") == "/mcp"
+
+        def gescheitert(grund: str) -> None:
+            # Ohne diese Zeile sähe es im Log so aus, als wäre die Anfrage nie angekommen.
+            # Höchstens 60 je Stunde, damit ein Fremder das Log nicht vollschreiben kann.
+            jetzt = time.time()
+            self.gemeldet = [z for z in self.gemeldet if z > jetzt - 3600]
+            if mcp and "authorization" in kopf and len(self.gemeldet) < 60:
+                self.gemeldet.append(jetzt)
+                self.logbuch.eintragen("Anschluss", "anfrage", (time.perf_counter() - anfang) * 1000, ergebnis="fehler", grund=grund)
+
+        grenze = MAX_BYTES + 10_000 if scope["path"].startswith("/bild/") else self.GRENZE
         laenge = kopf.get("content-length", "0")
-        if not laenge.isdigit() or int(laenge) > self.GRENZE or (scope["method"] == "POST" and "chunked" in kopf.get("transfer-encoding", "")):
+        if not laenge.isdigit() or int(laenge) > grenze:
+            gescheitert("Anfrage zu groß")
             await JSONResponse({"error": "Anfrage zu groß"}, 413)(scope, receive, send)
             return
+        gelesen = 0
+
+        async def holen() -> Message:
+            nonlocal gelesen
+            nachricht = await receive()
+            gelesen += len(nachricht.get("body", b""))
+            if gelesen > grenze:  # ohne Längenangabe geschickt
+                gescheitert("Anfrage zu groß")
+                return {"type": "http.disconnect"}
+            return nachricht
 
         async def merken(nachricht: Message) -> None:
+            if nachricht["type"] == "http.response.start" and nachricht["status"] >= 400 and nachricht["status"] not in (401, 403, 405):
+                gescheitert(f"Antwort {nachricht['status']}")
             if nachricht["type"] == "http.response.start" and nachricht["status"] in (401, 403) and scope["path"].rstrip("/") == "/mcp":
                 von = kopf.get("x-forwarded-for", "").split(",")[0].strip() or (scope.get("client") or ["unbekannt"])[0]
                 grund = "abgewiesen: ungültiger Zugang" if "authorization" in kopf else "abgewiesen: ohne Anmeldung"
                 self.zugaenge.notieren(f"Unbekannt ({von[:45]})", "Zugriff", ergebnis=grund)
             await send(nachricht)
 
-        await self.app(scope, receive, merken)
+        try:
+            await self.app(scope, holen, merken)
+        except Exception as fehler:
+            gescheitert(f"{type(fehler).__name__}: {str(fehler)[:200]}")
+            raise
 
 
 def adresse_ermitteln(einst: einstellungen.Einstellungen) -> str:
@@ -91,12 +125,40 @@ def adresse_ermitteln(einst: einstellungen.Einstellungen) -> str:
 
 
 def mcp_app(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adresse: str) -> ASGIApp:
-    tor = Tor(zugaenge, adresse) if adresse else None
-    mcp = bauen(speicher, zugaenge, logbuch, tor or NurSchluessel(zugaenge))
+    tor, annahme = Tor(zugaenge, adresse) if adresse else None, Annahme()
+    mcp = bauen(speicher, zugaenge, logbuch, tor or NurSchluessel(zugaenge), annahme, adresse)
 
     @mcp.custom_route("/gesund", methods=["GET"])
     async def gesund(_: Request) -> Response:
         return JSONResponse({"ok": True})
+
+    @mcp.custom_route("/bild/{marke}", methods=["PUT", "POST"])
+    async def bild(request: Request) -> Response:
+        """Hierhin schickt eine KI ein Bild. Die Adresse hat sie kurz vorher von „bild_anhaengen“ bekommen, sie gilt einmal."""
+        marke = request.path_params["marke"][:80]
+        if not (eintrag := annahme.nehmen(marke)):
+            return JSONResponse({"fehler": "Diese Adresse ist abgelaufen oder schon benutzt. Hol dir mit „bild_anhaengen“ eine neue."}, 404)
+        pfad, was, ki, _ = eintrag
+        anfang, antwort = time.perf_counter(), {}
+        try:
+            if request.headers.get("content-type", "").startswith("multipart/form-data"):
+                formular = await request.form(max_files=1, max_fields=5)
+                dateien = [f for f in formular.values() if not isinstance(f, str)]
+                roh = await dateien[0].read(MAX_BYTES + 1) if dateien else b""
+            else:
+                roh = await request.body()
+            n = await asyncio.to_thread(speicher.bild_anhaengen, pfad, roh, was, ki)
+            antwort = {"ergebnis": "Bild angehängt", "pfad": n.pfad, "bilder": len(n.bilder)}
+        except Ablehnung as fehler:
+            annahme.zuruecklegen(marke, eintrag)
+            antwort = {"fehler": f"{fehler} Du kannst es an dieselbe Adresse noch einmal versuchen."}
+        except Exception:
+            annahme.zuruecklegen(marke, eintrag)
+            log.exception("Bild nicht übernommen")
+            antwort = {"fehler": "Das Bild kam nicht vollständig an. Versuche es an dieselbe Adresse noch einmal."}
+        logbuch.eintragen(ki, "bild_hochladen", (time.perf_counter() - anfang) * 1000, ergebnis="abgelehnt" if "fehler" in antwort else "ok",
+                          grund=antwort.get("fehler", ""), pfade=[pfad])
+        return JSONResponse(antwort, 400 if "fehler" in antwort else 200)
 
     if tor:
         @mcp.custom_route("/koppeln", methods=["GET", "POST"])
@@ -117,11 +179,11 @@ def mcp_app(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adresse: s
             v = tor.vorgang(kennung)
             if not v:
                 return HTMLResponse(koppelseite("", "", "", "Diese Anfrage ist abgelaufen. Starte das Verbinden in der KI noch einmal.", True), 400, headers=KOPF)
-            return HTMLResponse(koppelseite(dienstname(v.client), urlparse(str(v.params.redirect_uri)).hostname or "?", kennung, fehler),
+            return HTMLResponse(koppelseite(dienstname(v.client), urlparse(str(v.params.redirect_uri)).hostname or "?", kennung, fehler, neu=not vertraut(v.client)),
                                 400 if fehler else 200, headers=KOPF)
 
     app = mcp.http_app(path="/mcp", stateless_http=True, json_response=True, host_origin_protection=False)
-    return Waechter(OAuthEntdeckung(app, adresse, UMFANG), zugaenge)
+    return Waechter(OAuthEntdeckung(app, adresse, UMFANG), zugaenge, logbuch)
 
 
 async def haus_beobachten(speicher: Speicher, zugaenge: Zugaenge) -> None:

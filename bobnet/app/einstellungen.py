@@ -46,6 +46,7 @@ class Einstellungen:
     tailscale_name: str = "bobnet"
     oeffentliche_adresse: str = ""
     besitzer: str = ""
+    bilder_mb: int = 200
 
     @property
     def modellname(self) -> str | None:

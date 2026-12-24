@@ -19,6 +19,7 @@ import threading
 import time
 import unicodedata
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -26,6 +27,7 @@ from typing import Any, NamedTuple
 import yaml
 
 import pruefung
+from bilder import JE_NOTIZ, KENNUNG, Bilder, BildFehler
 from einstellungen import DATEN, NOTIZEN, Einstellungen
 
 log = logging.getLogger("speicher")
@@ -49,15 +51,21 @@ SUCHBAR = (*AKTIV, HAUS)
 LESBAR = (*SUCHBAR, ARCHIV, REGELN)
 SICHERHEIT = ("aussage", "geprueft", "vermutung")
 
+# Was eine fremde KI mit dem Bereich „nur Technik“ sieht. Einträge des Besitzers, Vorlieben, Projekte, Termine und
+# Entscheidungen gehören nicht dazu.
+TECHNIK_ARTEN = ("geraet", "loesung", "wissen", "version")
+
 MAX_INHALT = 8000
 FELDER = ("titel", "kurz", "art", "dauer", "langzeit_grund", "projekt", "stand", "pruefen_ab", "ablauf", "sicherheit", "quelle", "ki",
-          "schlagworte", "gehoert_zu", "ersetzt", "erstellt")
+          "schlagworte", "gehoert_zu", "ersetzt", "erstellt", "bilder")
 
 _STOPP = set("der die das den dem des ein eine einer eines einem einen und oder aber ist sind war im in am an auf aus "
              "bei mit von vom zu zum zur für fuer wie was wer wo wann warum welche welcher welches ich du wir ihr mein "
              "meine dein deine hat haben wird werden nicht auch noch nur es sich man dass kein keine keinen so da dann wenn als kann "
              "soll gibt denn mal bitte dieser diese dieses the and for with what how".split())
 
+# Sagen in einem Speicher über ein Zuhause nichts darüber, ob eine Notiz die Frage beantwortet.
+_ALLERWELT = {"haus", "wohnung", "zuhaus", "info", "infos", "frag", "thema", "problem"}
 
 ABSCHNITT_WORTE = 110
 # Prüfsummen älterer Regelfassungen. Nur wer daran nichts geändert hat, bekommt mit einem Update die neue Fassung.
@@ -107,17 +115,22 @@ def falten(text: str) -> str:
     return f" {re.sub(r'[^a-z0-9]+', ' ', t).strip()} "
 
 
-def suchworte(frage: str) -> list[str]:
-    """Die tragenden Wörter einer Frage, grob auf den Wortstamm gekürzt."""
-    worte = []
-    for wort in re.findall(r"[^\W_](?:[\w.:/-]*[^\W_])?", frage.lower()):
+def _stammworte(frage: str) -> dict[str, bool]:
+    """Die tragenden Wörter einer Frage, grob auf den Wortstamm gekürzt, und ob es ein Hauptwort oder eine Kennung ist."""
+    worte: dict[str, bool] = {}
+    for wort in re.findall(r"[^\W_](?:[\w.:/-]*[^\W_])?", frage):
         w = falten(wort).strip()
-        if wort in _STOPP or len(w) < 2:
+        if wort.lower() in _STOPP or len(w) < 2:
             continue
         if len(w) >= 6 and w.isalpha():
             w = re.sub(r"(?:en|er|es|em|e|n|s)$", "", w)
-        worte.append(w if len(w) >= 4 else f" {w} ")
-    return list(dict.fromkeys(worte))[:12]
+        w = w if len(w) >= 4 else f" {w} "
+        worte[w] = worte.get(w, False) or wort[0].isupper() or any(z.isdigit() for z in wort)
+    return dict(list(worte.items())[:12])
+
+
+def suchworte(frage: str) -> list[str]:
+    return list(_stammworte(frage))
 
 
 def zerlegen(text: str) -> tuple[dict[str, Any], str]:
@@ -167,8 +180,15 @@ class Notiz:
         if self._falte is None:
             k = self.kopf
             self._falte = (falten(" ".join([self.titel, *map(str, k.get("schlagworte") or [])])), falten(str(k.get("kurz") or "")),
-                           falten(f"{k.get('projekt') or ''} {self.inhalt}"))
+                           falten(f"{k.get('projekt') or ''} {self.inhalt} {' '.join(b['was'] for b in self.bilder)}"))
         return self._falte
+
+    @property
+    def bilder(self) -> list[dict[str, str]]:
+        """Kennung, Beschreibung, Datum und wer es angehängt hat. Von Hand Verschriebenes wird übergangen."""
+        roh = self.kopf.get("bilder")
+        return [{"id": str(b["id"]), "was": str(b.get("was") or ""), "am": str(b.get("am") or ""), "von": str(b.get("von") or "")}
+                for b in (roh if isinstance(roh, list) else []) if isinstance(b, dict) and KENNUNG.fullmatch(str(b.get("id")))]
 
     @property
     def ordner(self) -> str:
@@ -202,6 +222,7 @@ class Speicher:
         self.einst = einst
         self.wurzel = wurzel
         self.daten = daten
+        self.bildablage = Bilder(wurzel.parent / "bilder", einst.bilder_mb)
         self.sperre = threading.RLock()
         self.suche = SuchStand()
         self.haus_stand: dict[str, Any] = {"zustand": "wartet" if einst.haus_uebernehmen else "aus"}
@@ -380,8 +401,30 @@ class Speicher:
     def lesen(self, pfad: str, erlaubt: tuple[str, ...] = LESBAR) -> Notiz:
         datei = self._datei(pfad, erlaubt)
         if not datei.is_file():
-            raise Ablehnung(f"Die Notiz „{pfad[:120]}“ gibt es nicht (mehr). Suche sie neu.")
+            raise Ablehnung(f"Die Notiz „{pfad[:120]}“ gibt es nicht (mehr). {self._verbleib(pfad)}")
         return self._laden(datei)
+
+    def _verbleib(self, pfad: str) -> str:
+        """Notizen ziehen um, wenn sie zusammengefasst oder archiviert werden. Wohin, sagt der Speicher selbst."""
+        pfad = pfad.replace("\\", "/").strip().strip("/")
+        for n in self.alle(*AKTIV):
+            if pfad in (n.kopf.get("ersetzt") or []):
+                return f"Sie ist aufgegangen in: {n.pfad}"
+        for n in self.alle(ARCHIV):
+            if n.kopf.get("archiv_von") == pfad:
+                return f"Sie liegt im Archiv: {n.pfad}"
+        return "Suche sie neu."
+
+    def nach_titel(self, titel: str) -> Notiz | None:
+        """Für KIs, die statt des Pfads den Titel nennen."""
+        gesucht = [n for n in self.alle(*SUCHBAR) if n.titel.strip().lower() == titel.strip().lower()]
+        return gesucht[0] if len(gesucht) == 1 else None
+
+    @staticmethod
+    def technisch(n: Notiz) -> bool:
+        """Darf eine KI das sehen, die nur Technik sehen soll?"""
+        return n.ordner == HAUS or (n.ordner == WISSEN and n.art in TECHNIK_ARTEN and n.kopf.get("ki") not in (None, "", "Besitzer")
+                                    and n.kopf.get("quelle") != "Selbst eingetragen" and not n.kopf.get("vertraulich"))
 
     def alle(self, *ordner: str) -> list[Notiz]:
         ergebnis = []
@@ -415,20 +458,22 @@ class Speicher:
     def faellige(self) -> list[Notiz]:
         return [n for n in self.alle() if n.art != "termin" and (f := self.faellig_am(n)) and f <= heute()]
 
-    def finden(self, frage: str, anzahl: int = 6, art: str | None = None) -> list[Treffer]:
+    def finden(self, frage: str, anzahl: int = 6, art: str | None = None, sicht: Callable[[Notiz], bool] | None = None) -> list[Treffer]:
         """Verbindet die Suche nach Bedeutung mit einem einfachen, umlautfesten Wortvergleich."""
         anfang = time.perf_counter()
-        notizen = {n.pfad: n for n in self.alle(*SUCHBAR) if not art or n.art == art}
-        worte = suchworte(frage)
+        notizen = {n.pfad: n for n in self.alle(*SUCHBAR) if (not art or n.art == art) and (not sicht or sicht(n))}
+        haupt = _stammworte(frage)
+        worte, besitzer = list(haupt), [w.strip() for w in suchworte(self.einst.besitzer)]
         # Der eigene Wortvergleich unten kennt Umlaute und Wortstämme, die Bibliothek sucht deshalb nur nach Bedeutung.
         # Ohne Modell bekommt sie die Frage ohne Füllwörter, weil sie dort jedes Wort verlangt.
         with self.sperre:
             text = frage if self._mit_bedeutung else " ".join(w for w in re.findall(r"\w+", frage) if w.lower() not in _STOPP)
-            funde = self._vault.reader.search(text, limit=anzahl * 2, mode="semantic" if self._mit_bedeutung else "keyword",
+            funde = self._vault.reader.search(text, limit=anzahl * (8 if sicht else 2), mode="semantic" if self._mit_bedeutung else "keyword",
                                               filters={"art": art} if art else None) if text.strip() else []
-            gefunden = {r.path: r for r in funde if r.path in notizen}
+            gefunden = {r.path: r for r in [r for r in funde if r.path in notizen][: anzahl * 2]}
         punkte: dict[str, float] = {}
-        anteil: Counter[str] = Counter()
+        beleg: dict[str, float] = {}  # dasselbe strenger, für das Urteil „passt“
+        noetig = 0.0
         deckung: dict[str, float] = {}  # wie viel vom Gewicht der Frage die Notiz wörtlich enthält
         gesamt = 0.0
         for wort in worte:
@@ -436,9 +481,16 @@ class Speicher:
                      for p, n in notizen.items() for t, k, i in (n.falte,) if wort in t or wort in k or wort in i}
             selten = math.log(1 + len(notizen) / max(1, len(funde)))  # häufige Wörter sagen wenig aus
             gesamt += selten
+            # Für „passt“ zählt, worum es geht: Der Name des Besitzers und Wörter aus fast jeder Notiz belegen nichts,
+            # Tätigkeitswörter wenig. Sonst passt auf „Welche Schuhgröße hat …?“ alles, worin nur der Name steht.
+            allerwelt = (wort.strip() in _ALLERWELT or any(wort.strip().startswith(b) for b in besitzer)
+                         or (len(notizen) >= 20 and len(funde) > 0.3 * len(notizen)))
+            fehlt = math.log(1 + 2 * len(notizen))  # steht das Wort nirgends, fehlt vermutlich auch die Antwort
+            wert = 0.0 if allerwelt else (selten if funde else fehlt) * (1 if haupt[wort] or not any(haupt.values()) else 0.35)
+            noetig += wert
             for p, w in funde.items():
                 punkte[p] = punkte.get(p, 0) + w * selten
-                anteil[p] += 1
+                beleg[p] = beleg.get(p, 0) + wert
                 deckung[p] = deckung.get(p, 0) + selten * (1 if w > 1 else 0.5)  # nur im Text erwähnt zählt halb
         rang: dict[str, float] = {}
         for platz, p in enumerate(gefunden):
@@ -452,7 +504,7 @@ class Speicher:
         ergebnis = []
         for p in sorted(rang, key=lambda p: -rang[p])[:anzahl]:
             auszug = " … ".join(a.content.strip() for a in gefunden[p].sections) if p in gefunden else _ausschnitt(notizen[p].inhalt, worte)
-            ergebnis.append(Treffer(notizen[p], auszug[:500], anteil[p] * 2 >= len(worte) > 0))
+            ergebnis.append(Treffer(notizen[p], auszug[:500], beleg.get(p, 0) >= 0.5 * noetig > 0))
         self.suche.letzte_ms = (time.perf_counter() - anfang) * 1000
         self.suche.messungen = [*self.suche.messungen[-199:], self.suche.letzte_ms]
         return ergebnis
@@ -547,6 +599,12 @@ class Speicher:
                 return datei
         raise Ablehnung("Zu viele Notizen mit demselben Titel. Wähle einen genaueren Titel.")
 
+    def projektname(self, name: str) -> str:
+        """„smart home“ und „Smart-Home“ sind dasselbe Projekt. Es gilt die Schreibweise, die schon da ist."""
+        name = " ".join(name.split())[:60]
+        gleich = Counter(p for n in self.alle() if (p := str(n.kopf.get("projekt") or "")) and _normal(p) == _normal(name)) if name else None
+        return gleich.most_common(1)[0][0] if gleich else name
+
     def aehnliche(self, titel: str) -> list[Notiz]:
         gesucht = _normal(titel)
         return [n for n in self.alle()
@@ -560,10 +618,12 @@ class Speicher:
     def merken(self, *, titel: str, kurz: str, inhalt: str, art: str, quelle: str, sicherheit: str, ki: str,
                ablauf: str | None = None, schlagworte: list[str] | None = None, gehoert_zu: list[str] | None = None,
                ersetzt: list[str] | None = None, projekt: str = "", trotzdem_neu: bool = False,
-               langzeit_grund: str = "", nur_eingang: bool = False, selbst: bool = False) -> tuple[Notiz, str]:
-        """„selbst“ = der Besitzer trägt über seine Seite ein; dann entfällt die Prüfung auf Anweisungen."""
+               langzeit_grund: str = "", nur_eingang: bool = False, selbst: bool = False,
+               sicht: Callable[[Notiz], bool] | None = None) -> tuple[Notiz, str]:
+        """„selbst“ = der Besitzer trägt über seine Seite ein; dann entfällt die Prüfung auf Anweisungen.
+        „sicht“ = was diese KI sehen darf. Von allem anderen verrät auch eine Ablehnung nichts."""
         titel, kurz, inhalt, quelle = titel.strip(), " ".join(kurz.split()), inhalt.strip(), " ".join(quelle.split())
-        projekt, langzeit_grund = " ".join(projekt.split())[:60], " ".join(langzeit_grund.split())
+        projekt, langzeit_grund = self.projektname(projekt), " ".join(langzeit_grund.split())
         schlagworte = self._worte(schlagworte)
         if art not in ARTEN:
             raise Ablehnung(f"Unbekannte Art „{art}“. Erlaubt: {', '.join(ARTEN)}.")
@@ -595,7 +655,7 @@ class Speicher:
             if not trotzdem_neu:
                 doppelt = [n for n in self.aehnliche(titel) if n.pfad not in {a.pfad for a in alte}]
                 if doppelt:
-                    liste = "; ".join(f"{n.pfad} („{n.titel}“)" for n in doppelt)
+                    liste = "; ".join(f"{n.pfad} („{n.titel}“)" for n in doppelt if not sicht or sicht(n)) or "eine Notiz, die dieser Zugang nicht sehen darf"
                     raise Ablehnung(f"Dazu gibt es wohl schon etwas: {liste}. Lies es und nutze „ergaenzen“ oder „ersetzen“. "
                                     "Nur wenn es wirklich ein anderes Thema ist: trotzdem_neu=true.")
             verdacht = not selbst and pruefung.verdaechtig("\n".join((titel, kurz, inhalt, quelle, projekt, langzeit_grund)))
@@ -603,6 +663,7 @@ class Speicher:
                 "titel": titel, "kurz": kurz, "art": art, "langzeit_grund": langzeit_grund, "projekt": projekt, "stand": heute(), "ablauf": ende if art == "termin" else None,
                 "sicherheit": sicherheit, "quelle": quelle, "ki": ki, "schlagworte": schlagworte,
                 "gehoert_zu": list(dict.fromkeys(gehoert_zu or [])), "ersetzt": [a.pfad for a in alte], "erstellt": heute(),
+                "bilder": list({b["id"]: b for a in alte for b in a.bilder}.values())[:JE_NOTIZ],
             }
             kopf["dauer"] = "lang" if langzeit_grund or any(self.dauer(a) == "lang" for a in alte) else self.dauer(Notiz("", kopf, "", "", heute()))
             self._pruefdatum(kopf)
@@ -772,6 +833,73 @@ class Speicher:
             self._index()
             return self.lesen(pfad, (*AKTIV, ARCHIV))
 
+    # --- Bilder -----------------------------------------------------------------------------------
+
+    def bild_pruefen(self, pfad: str, was: str, selbst: bool = False) -> None:
+        """Alles, was sich schon sagen lässt, bevor das Bild da ist."""
+        if not self.einst.bilder_mb:
+            raise Ablehnung("Bilder sind in den Einstellungen von BobNet ausgeschaltet.")
+        if not selbst and not 5 <= len(was.strip()) <= 300:
+            raise Ablehnung("„was“ sagt in einem Satz (5 bis 300 Zeichen), was auf dem Bild zu sehen ist, wichtige Texte wörtlich.")
+        self._pruefen(was) if selbst else self._text_ok(was)
+        if len(self.lesen(pfad, AKTIV).bilder) >= JE_NOTIZ:
+            raise Ablehnung(f"An einer Notiz hängen höchstens {JE_NOTIZ} Bilder. Lege für weitere eine eigene Notiz an.")
+
+    def bild_anhaengen(self, pfad: str, roh: bytes, was: str, ki: str, selbst: bool = False) -> Notiz:
+        """Das Bild gehört danach fest zu dieser Notiz. „was“ macht es für die Suche auffindbar."""
+        was = " ".join(was.split())
+        self.bild_pruefen(pfad, was, selbst)
+        try:
+            kennung = self.bildablage.aufnehmen(roh)
+        except BildFehler as fehler:
+            raise Ablehnung(str(fehler)) from None
+        with self.sperre:
+            n = self.lesen(pfad, AKTIV)
+            if kennung in {b["id"] for b in n.bilder}:
+                return n
+            self._kopf_aendern(n, bilder=[*n.bilder, {"id": kennung, "was": was[:300], "am": heute().isoformat(), "von": ki}])
+            self.benutzt(pfad)
+            self._festhalten(f"Bild: {n.titel}", ki)
+            self._index()
+            return self.lesen(pfad, AKTIV)
+
+    def bild_beschreiben(self, pfad: str, kennung: str, was: str) -> Notiz:
+        was = " ".join(was.split())[:300]
+        self._pruefen(was)
+        with self.sperre:
+            n = self.lesen(pfad, AKTIV)
+            self._kopf_aendern(n, bilder=[{**b, "was": was} if b["id"] == kennung else b for b in n.bilder])
+            self._festhalten(f"Bild: {n.titel}", "Besitzer")
+            self._index()
+            return self.lesen(pfad, AKTIV)
+
+    def _bilder_in_gebrauch(self) -> set[str]:
+        return {b["id"] for n in self.alle(*AKTIV, EINGANG, ARCHIV) for b in n.bilder}
+
+    def bild_loeschen(self, pfad: str, kennung: str) -> Notiz:
+        """Nur der Besitzer. Das Bild ist danach wirklich weg, nicht nur aus der Notiz genommen."""
+        with self.sperre:
+            n = self.lesen(pfad, (*AKTIV, ARCHIV, EINGANG))
+            self._kopf_aendern(n, bilder=[b for b in n.bilder if b["id"] != kennung] or None)
+            self._festhalten(f"Bild gelöscht: {n.titel}", "Besitzer")
+            if kennung not in self._bilder_in_gebrauch():
+                self.bildablage.loeschen(kennung)
+            return self.lesen(pfad, (*AKTIV, ARCHIV, EINGANG))
+
+    def alle_bilder(self) -> list[tuple[Notiz, dict[str, str]]]:
+        """Das Bildarchiv, neueste zuerst. Gelöschte Bilder, deren Eintrag über „Rückgängig“ wiederkam, fehlen hier."""
+        paare = [(n, b) for n in self.alle() for b in n.bilder if self.bildablage.datei(b["id"])]
+        return sorted(paare, key=lambda p: p[1]["am"], reverse=True)
+
+    def vertraulich_setzen(self, pfad: str, ja: bool) -> Notiz:
+        """Der Besitzer verbirgt eine Notiz vor KIs, die nur Technik sehen sollen."""
+        with self.sperre:
+            n = self.lesen(pfad, (*AKTIV, ARCHIV))
+            self._kopf_aendern(n, vertraulich=True if ja else None)
+            self._festhalten(f"{'Verborgen' if ja else 'Sichtbar'}: {n.titel}", "Besitzer")
+            self._index()
+            return self.lesen(pfad, (*AKTIV, ARCHIV))
+
     def zustaendigkeit(self) -> list[Notiz]:
         return [n for n in self.alle(PROJEKTE) if n.kopf.get("themen")]
 
@@ -824,6 +952,7 @@ class Speicher:
                  schlagworte: list[str] | None = None, gehoert_zu: list[str] | None = None, ablauf: str | None = None,
                  projekt: str | None = None, dauer: str | None = None, langzeit_grund: str = "", selbst: bool = False) -> Notiz:
         """Verschieben, umbenennen, verschlagworten und verknüpfen. Der Text bleibt unverändert."""
+        projekt = self.projektname(projekt) if projekt else projekt
         if art is not None and art not in ARTEN:
             raise Ablehnung(f"Unbekannte Art „{art}“. Erlaubt: {', '.join(ARTEN)}.")
         langzeit_grund = " ".join(langzeit_grund.split())
@@ -976,14 +1105,91 @@ class Speicher:
             (self.wurzel / n.pfad).unlink()
             self._festhalten(f"Gelöscht: {n.titel}", "Besitzer")
 
-    def aenderungen(self, anzahl: int = 40, pfad: str | None = None) -> list[dict[str, str]]:
-        """Der Verlauf, neueste zuerst, auf Wunsch nur für eine Notiz, auch über Umzüge hinweg."""
-        ausgabe = self._git("log", f"-{5000 if pfad else anzahl}", "--date=format:%d.%m.%Y %H:%M", "-M", "--name-status",
+    # --- Mehreres auf einmal zurücknehmen ---------------------------------------------------------------
+
+    _VON_SELBST = ("Home Assistant", "Pflege", "BobNet")  # macht die App ohnehin gleich wieder
+
+    def _auswahl(self, wer: str = "", tag: str = "") -> list[tuple[str, str]]:
+        """Kennung und Beschreibung aller Änderungen einer KI oder eines Tages, die neueste zuerst."""
+        if tag and not als_datum(tag):
+            raise Ablehnung("Das ist kein Tag.")
+        if not wer and not tag:
+            raise Ablehnung("Wähle einen Tag oder eine KI.")
+        zeilen = [z.split("\x1f") for z in self._git("log", "--date=format:%Y-%m-%d", "--format=%H%x1f%ad%x1f%an%x1f%s", pruefen=False).splitlines()]
+        return [(k, was) for k, datum, von, was in (z for z in zeilen if len(z) == 4) if von not in self._VON_SELBST
+                and not was.startswith(("Start:", "Neue Regelfassung")) and (not wer or von == wer) and (not tag or datum == tag)]
+
+    def _ohne(self, kennungen: list[str]) -> tuple[str, list[str]]:
+        """Der Stand, der ohne diese Änderungen da wäre, und was sich nicht herausnehmen lässt. Ändert noch nichts."""
+        stand, baum, offen = "HEAD", self._git("rev-parse", "HEAD^{tree}").strip(), []
+        for k in kennungen:
+            if not self._git("rev-parse", "-q", "--verify", f"{k}^", pruefen=False).strip():
+                continue
+            aus = self._git("merge-tree", "--write-tree", "--name-only", "--no-messages", f"--merge-base={k}", stand, f"{k}^", pruefen=False).splitlines()
+            # Steht mehr da als der neue Stand, gibt es Streit: Jemand hat danach an derselben Stelle weitergeschrieben.
+            if len(aus) == 1 and re.fullmatch(r"[0-9a-f]{40,64}", aus[0]):
+                if aus[0] != baum:
+                    baum = aus[0]
+                    stand = self._git("commit-tree", baum, "-p", "HEAD", "-m", "Zwischenstand").strip()  # gehört zu keinem Zweig
+            else:
+                offen.append(k)
+        return baum, offen
+
+    def ruecknahme_ansehen(self, wer: str = "", tag: str = "") -> dict[str, Any]:
+        """Vorschau: Welche Notizen verschwinden, kommen wieder oder bekommen ihren alten Text?"""
+        with self.sperre:
+            self._von_hand()
+            wahl = self._auswahl(wer, tag)
+            baum, offen = self._ohne([k for k, _ in wahl])
+            kopf, was = self._git("rev-parse", "HEAD").strip(), dict(wahl)
+            notizen = []
+            for zeile in self._git("diff", "--name-status", "-M", kopf, baum).splitlines():
+                art, *pfade = zeile.split("\t")
+                if pfade[-1].split("/", 1)[0] not in (*SUCHBAR, EINGANG, ARCHIV) and pfade[-1].split("/", 1)[0] != REGELN:
+                    continue
+                stand, pfad = (kopf, pfade[0]) if art == "D" else (baum, pfade[-1])
+                titel = Notiz(pfad, zerlegen(self._git("show", f"{stand}:{pfad}", pruefen=False))[0], "", "", heute()).titel
+                umzug = art[0] == "R" and pfade[0].split("/")[0] != pfade[1].split("/")[0]
+                notizen.append({"titel": titel, "pfad": pfade[0] if art != "A" else "", "was": "verschwindet" if art == "D" or (umzug and pfad.startswith(ARCHIV))
+                                else "kommt wieder" if art == "A" or (umzug and pfade[0].startswith(ARCHIV)) else "bekommt den Stand von vorher"})
+        return {"anzahl": len(wahl) - len(offen), "notizen": sorted(notizen, key=lambda n: (n["was"], n["titel"].lower()))[:300],
+                "offen": [{"id": k, "was": was[k]} for k in offen][:100], "marke": f"{kopf}:{baum}"}
+
+    def zuruecknehmen(self, marke: str, wer: str = "", tag: str = "") -> dict[str, int]:
+        """Führt aus, was die Vorschau gezeigt hat: als ein neuer Schritt im Verlauf, der sich selbst zurücknehmen lässt."""
+        with self.sperre:
+            schau = self.ruecknahme_ansehen(wer, tag)
+            if schau["marke"] != marke:
+                raise Ablehnung("Inzwischen hat sich etwas geändert. Sieh dir die Vorschau noch einmal an.")
+            if not schau["notizen"]:
+                raise Ablehnung("Hier gibt es nichts mehr zurückzunehmen.")
+            self._git("read-tree", "-u", "--reset", marke.split(":")[1])
+            datum = als_datum(tag)
+            worin = " und ".join(t for t in (f"alles von {wer}" if wer else "", f"den {datum:%d.%m.%Y}" if datum else "") if t)
+            self._git("commit", "-q", "-m", f"Zurückgenommen: {worin}", autor="Besitzer")
+            self._merk.clear()
+            self._index()
+            return {"anzahl": schau["anzahl"], "offen": len(schau["offen"])}
+
+    def tage(self) -> list[dict[str, Any]]:
+        """Wer hat an welchem Tag wie viel geändert? Neueste zuerst, ohne das, was die App von selbst tut."""
+        je: dict[str, Counter[str]] = {}
+        for z in self._git("log", "--date=format:%Y-%m-%d", "--format=%ad%x1f%an%x1f%s", pruefen=False).splitlines():
+            datum, von, was = z.split("\x1f", 2)
+            if von not in self._VON_SELBST and not was.startswith(("Start:", "Neue Regelfassung")):
+                je.setdefault(datum, Counter())[von] += 1
+        return [{"tag": t, "je": dict(c)} for t, c in list(je.items())[:400]]
+
+    def aenderungen(self, anzahl: int = 40, pfad: str | None = None, wer: str = "") -> list[dict[str, str]]:
+        """Der Verlauf, neueste zuerst, auf Wunsch nur für eine Notiz, auch über Umzüge hinweg, oder nur für eine KI."""
+        ausgabe = self._git("log", f"-{5000 if pfad else anzahl}", *(["--fixed-strings", f"--author={wer} <"] if wer else []), "--date=format:%d.%m.%Y %H:%M", "-M", "--name-status",
                             "--format=%x1e%H%x1f%ad%x1f%an%x1f%s", pruefen=False)
         ergebnis: list[dict[str, str]] = []
         for block in ausgabe.split("\x1e")[1:]:
             erste, *zeilen = [z for z in block.splitlines() if z]
             e = dict(zip(("id", "zeit", "wer", "was"), erste.split("\x1f"), strict=False))
+            if wer and e.get("wer") != wer:
+                continue
             dateien = [z.split("\t") for z in zeilen]
             if pfad:
                 # „git log --follow“ hält ähnliche neue Notizen für Kopien. Deshalb hier nur echte Umzüge verfolgen.
@@ -1003,7 +1209,7 @@ class Speicher:
     def unterschied(self, kennung: str) -> str:
         if not re.fullmatch(r"[0-9a-f]{40}", kennung):
             raise Ablehnung("Unbekannte Änderung.")
-        return self._git("show", "--no-color", "--no-ext-diff", "--format=", kennung)[:20000]
+        return self._git("show", "--no-color", "--no-ext-diff", "--format=", "--unified=100000", kennung)[:200000]
 
     def rueckgaengig(self, kennung: str) -> None:
         if not re.fullmatch(r"[0-9a-f]{40}", kennung):
@@ -1135,6 +1341,7 @@ class Speicher:
                     self._nutzung.pop(n.pfad, None)
                     zahl["geloescht"] += 1
             self._festhalten(f"Müll geleert: {zahl['geloescht']} Notizen", "Pflege")
+            zahl["bilder"] = self.bildablage.aufraeumen(self._bilder_in_gebrauch())
             self._nutzung_neu = True
             self._nutzung_sichern()
             self._index()
@@ -1152,7 +1359,7 @@ class Speicher:
             "eingang": len(self.alle(EINGANG)), "archiv": len(self.alle(ARCHIV)), "aus_home_assistant": len(self.alle(HAUS)),
             "je_geoeffnet": sum(self.nutzung(n.pfad)["anzahl"] > 0 for n in eigene),
             "je_projekt": dict(Counter(str(n.kopf.get("projekt") or "ohne Angabe") for n in eigene)),
-            "zeichen": sum(len(n.inhalt) for n in eigene),
+            "zeichen": sum(len(n.inhalt) for n in eigene), "bilder": self.bildablage.anzahl(), "bytes_bilder": self.bildablage.belegt(),
             "bytes_notizen": alles - git, "bytes_verlauf": git, "bytes_suchindex": platz(self.daten / "index"), "bytes_suchmodell": platz(self.daten / "modelle"),
             "bytes_frei": shutil.disk_usage(self.wurzel).free,
         }

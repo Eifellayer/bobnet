@@ -17,10 +17,11 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from bilder import MAX_BYTES
 from einstellungen import INGRESS_VON, LAUF, PORT_MCP, VERSION
 from logbuch import Logbuch
 from speicher import AKTIV, ARCHIV, EINGANG, HAUS, SUCHBAR, Ablehnung, Notiz, Speicher, als_datum, falten
-from zugang import ROLLEN, Zugaenge
+from zugang import BEREICHE, ROLLEN, Zugaenge
 
 log = logging.getLogger("seite")
 OBERFLAECHE = Path(__file__).parent / "oberflaeche"
@@ -31,6 +32,8 @@ _SAETZE = {
     "Geändert": "hat {t} geändert", "Eingeordnet": "hat {t} neu einsortiert", "Archiviert": "hat {t} ins Archiv gelegt",
     "Freigegeben": "hat {t} freigegeben", "Abgelehnt": "hat {t} abgelehnt", "Zurückgeholt": "hat {t} aus dem Archiv geholt",
     "Gelöscht": "hat {t} gelöscht", "Behalten": "hat festgelegt, dass {t} dauerhaft bleibt",
+    "Bild": "hat ein Bild an {t} gehängt", "Bild gelöscht": "hat ein Bild aus {t} gelöscht", "Zurückgenommen": "hat {t} zurückgenommen",
+    "Verborgen": "hat {t} vor fremden KIs verborgen", "Sichtbar": "hat {t} für fremde KIs wieder sichtbar gemacht",
     "Kurzzeit": "hat {t} für die Müllabfuhr freigegeben", "Aufgestiegen": "hat {t} dauerhaft übernommen, weil es oft gebraucht wird",
     "Müll geleert": "hat Ungenutztes endgültig aus dem Archiv geworfen: {t}", "Regeln geändert": "hat die Regeln geändert", "Zuständigkeit": "hat eingetragen, wofür das Projekt {t} zuständig ist",
 }
@@ -41,7 +44,7 @@ _NEBENBEI = ("Prüfdaten", "Start:")
 # nicht getan hat, und eine KI könnte sich selbst einen Code ausstellen. Das schützt vor Versehen, nicht vor Absicht: Wer
 # Home Assistant voll steuert, kann sich als Browser ausgeben oder die Dateien direkt ändern.
 OHNE_BROWSER = "Home Assistant, ohne Browser"
-NUR_NACHSEHEN = frozenset({"ueberblick", "suchen", "liste", "notiz", "verlauf", "karte", "unterschied", "kis", "statistik", "regeln", "punkt"})
+NUR_NACHSEHEN = frozenset({"ueberblick", "suchen", "liste", "notiz", "verlauf", "karte", "unterschied", "kis", "statistik", "regeln", "punkt", "bilder", "tage", "vorschau"})
 
 
 def satz(eintrag: dict[str, str]) -> dict[str, str] | None:
@@ -66,7 +69,7 @@ def satz(eintrag: dict[str, str]) -> dict[str, str] | None:
         text = "hat Dateien direkt im Ordner geändert"
     else:
         vorsatz, _, titel = was.partition(": ")
-        text = _SAETZE.get(vorsatz, "hat {t} bearbeitet").format(t=f"„{titel}“")
+        text = _SAETZE.get(vorsatz, "hat {t} bearbeitet").format(t=titel if vorsatz == "Zurückgenommen" else f"„{titel}“")
     if wer == "Du":
         text = re.sub(r"^hat ", "hast ", text)
         text = text.replace("hast sich", "hast dir")
@@ -79,7 +82,7 @@ def _kurz(speicher: Speicher, n: Notiz, auszug: str = "") -> dict[str, Any]:
         "pfad": n.pfad, "titel": n.titel, "kurz": str(n.kopf.get("kurz") or "") or " ".join(n.inhalt.split())[:180],
         "art": n.art or "wissen", "stand": str(als_datum(n.kopf.get("stand")) or n.geaendert), "wer": str(n.kopf.get("ki") or ""),
         "projekt": str(n.kopf.get("projekt") or ""), "zustand": speicher.zustand(n), "faellig": str(faellig) if faellig else "",
-        "dauer": speicher.dauer(n), "verfaellt": str(speicher.verfaellt_am(n) or ""), "sicherheit": str(n.kopf.get("sicherheit") or ""), "warnung": str(n.kopf.get("warnung") or ""), "auszug": auszug,
+        "bilder": len(n.bilder), "dauer": speicher.dauer(n), "verfaellt": str(speicher.verfaellt_am(n) or ""), "sicherheit": str(n.kopf.get("sicherheit") or ""), "warnung": str(n.kopf.get("warnung") or ""), "auszug": auszug,
         "archiv_grund": re.sub(r"ersetzt durch .*", "durch eine neuere Notiz ersetzt", str(n.kopf.get("archiv_grund") or "")),
     }
 
@@ -93,7 +96,8 @@ def _ganz(speicher: Speicher, n: Notiz) -> dict[str, Any]:
 
     verwandt = [v for p in n.kopf.get("gehoert_zu") or [] if (v := ziel(str(p)))]
     erwaehnt = [{"pfad": x.pfad, "titel": x.titel} for x in speicher.erwaehnt_in(n) if x.pfad not in {v["pfad"] for v in verwandt}]
-    return {**_kurz(speicher, n), "inhalt": n.inhalt, "version": n.version, "quelle": str(n.kopf.get("quelle") or ""),
+    return {**_kurz(speicher, n), "bilder": [{**b, "da": speicher.bildablage.datei(b["id"]) is not None} for b in n.bilder],
+            "vertraulich": bool(n.kopf.get("vertraulich")), "fuer_technik": speicher.technisch(n), "inhalt": n.inhalt, "version": n.version, "quelle": str(n.kopf.get("quelle") or ""),
             "erstellt": str(n.kopf.get("erstellt") or ""), "geprueft": str(n.kopf.get("geprueft") or ""),
             "ablauf": str(n.kopf.get("ablauf") or ""), "schlagworte": n.kopf.get("schlagworte") or [], "verwandt": verwandt, "erwaehnt": erwaehnt, "links": speicher.textlinks(n), "themen": n.kopf.get("themen") or [],
             "ha_id": str(n.kopf.get("ha_id") or ""),
@@ -140,7 +144,7 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
     def suchen(d: dict) -> dict:
         frage = str(d.get("frage", "")).strip()[:300]
         treffer = speicher.finden(frage, 20, d.get("art") or None) if len(frage) >= 2 else []
-        return {"notizen": [_kurz(speicher, t.notiz, t.auszug) for t in treffer]}
+        return {"notizen": [{**_kurz(speicher, t.notiz, t.auszug), "passt": t.woertlich} for t in treffer]}
 
     def liste(d: dict) -> dict:
         wahl = d.get("wahl")
@@ -165,6 +169,9 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
         if d.get("pfad"):
             n = speicher.lesen(str(d["pfad"]), (*SUCHBAR, ARCHIV, EINGANG))
             return {"ereignisse": [s for e in speicher.aenderungen(50, n.pfad) if (s := satz(e))]}
+        if d.get("wer"):
+            anzahl = min(int(d.get("anzahl", 100)), 500)
+            return {"ereignisse": [s for e in speicher.aenderungen(anzahl, wer=str(d["wer"])) if (s := satz(e))]}
         return {"ereignisse": ereignisse(min(int(d.get("anzahl", 100)), 500)), "punkte": speicher.sicherungspunkte()}
 
     def karte(_: dict) -> dict:
@@ -178,21 +185,30 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
 
     def unterschied(d: dict) -> dict:
         """Nur die geänderten Textzeilen, ohne die technischen Angaben am Anfang jeder Notiz."""
-        zeilen, kopf = [], False
+        zeilen: list[dict[str, Any]] = []
+        im_text, striche = False, {"-": 0, "+": 0}
         for z in speicher.unterschied(str(d["id"])).splitlines():
             if z.startswith("diff --git"):
-                kopf = False
+                im_text, striche = False, {"-": 0, "+": 0}
             elif z.startswith("@@"):
-                kopf = True
-            elif kopf and z[:1] in "+-" and z[1:].strip() and not re.match(
-                    r"[+-](?:---$|- |(?:titel|kurz|art|projekt|stand|pruefen_ab|ablauf|sicherheit|quelle|ki|schlagworte|gehoert_zu"
-                    r"|ersetzt|erstellt|geprueft|themen|gerade|ha_id|dauer|langzeit_grund|archiv\w*|warnung):)", z):
-                zeilen.append({"neu": z[0] == "+", "text": z[1:]})
+                im_text = True
+            elif im_text:
+                seiten = "-+" if z[:1] == " " else z[:1]
+                if z[1:] == "---" and any(striche[s] < 2 for s in seiten if s in striche):
+                    for s in seiten:
+                        striche[s] = striche.get(s, 0) + 1
+                elif z[:1] in ("+", "-") and z[1:].strip() and striche[z[0]] >= 2:
+                    zeilen.append({"neu": z[0] == "+", "text": z[1:]})
         return {"zeilen": zeilen[:200]}
 
     def kis(_: dict) -> dict:
         return {"kis": [vars(z) for z in zugaenge.alle()], "protokoll": zugaenge.protokoll(80), "adresse": adresse,
-                "port": PORT_MCP, "netz": netz(), "rollen": ROLLEN}
+                "port": PORT_MCP, "netz": netz(), "rollen": ROLLEN, "bereiche": BEREICHE,
+                "technik": sum(map(speicher.technisch, speicher.alle(*SUCHBAR))), "spuren": dict(sum((Counter(t["je"]) for t in speicher.tage()), Counter()))}
+
+    def bilder(_: dict) -> dict:
+        return {"bilder": [{**b, "pfad": n.pfad, "titel": n.titel} for n, b in speicher.alle_bilder()[:600]],
+                "bytes": speicher.bildablage.belegt(), "grenze_mb": speicher.einst.bilder_mb}
 
     def statistik(d: dict) -> dict:
         stunden = max(1.0, min(float(d.get("stunden", 168)), 24 * 90))
@@ -222,17 +238,22 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
         return f
 
     def code(d: dict) -> dict:
-        wert, sekunden = zugaenge.code_erzeugen(str(d["rolle"]))
+        wert, sekunden = zugaenge.code_erzeugen(str(d["rolle"]), str(d.get("bereich") or "alles"), bool(d.get("andere")))
         return {"code": wert, "minuten": sekunden // 60}
 
     def schluessel(d: dict) -> dict:
-        zugang, wert = zugaenge.schluessel_anlegen(str(d.get("name", "")), str(d["rolle"]))
+        zugang, wert = zugaenge.schluessel_anlegen(str(d.get("name", "")), str(d["rolle"]), str(d.get("bereich") or "alles"))
         zugaenge.notieren(zugang.name, "Verbunden", ROLLEN[zugang.rolle], zugang=zugang.id)
         return {"name": zugang.name, "schluessel": wert}
 
     aktionen: dict[str, Callable[[dict], dict]] = {
         "ueberblick": ueberblick, "suchen": suchen, "liste": liste, "verlauf": verlauf, "karte": karte, "unterschied": unterschied, "kis": kis,
-        "notiz": oeffnen,
+        "notiz": oeffnen, "bilder": bilder, "tage": lambda _: {"tage": speicher.tage()},
+        "vorschau": lambda d: speicher.ruecknahme_ansehen(str(d.get("wer") or ""), str(d.get("tag") or "")),
+        "zuruecknehmen": lambda d: speicher.zuruecknehmen(str(d["marke"]), str(d.get("wer") or ""), str(d.get("tag") or "")),
+        "bild_loeschen": tun(lambda d: speicher.bild_loeschen(str(d["pfad"]), str(d["id"]))),
+        "bild_beschreiben": tun(lambda d: speicher.bild_beschreiben(str(d["pfad"]), str(d["id"]), str(d.get("was") or ""))),
+        "vertraulich": tun(lambda d: speicher.vertraulich_setzen(str(d["pfad"]), bool(d["ja"]))),
         "merken": tun(lambda d: speicher.selbst_merken(str(d["text"]), str(d.get("art") or "wissen"), d.get("ablauf") or None,
                                                        d.get("gehoert_zu") or None)),
         "aendern": tun(lambda d: speicher.selbst_aendern(str(d["pfad"]), str(d["version"]), str(d["inhalt"]), d.get("titel"),
@@ -251,6 +272,7 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
         "regeln_setzen": tun(lambda d: speicher.regeln_setzen(str(d["name"]), str(d["text"]))),
         "code": code, "schluessel": schluessel, "statistik": statistik, "haus_jetzt": tun(haus_jetzt),
         "ki_recht": tun(lambda d: zugaenge.rolle_setzen(str(d["id"]), str(d["rolle"]))),
+        "ki_bereich": tun(lambda d: zugaenge.bereich_setzen(str(d["id"]), str(d["bereich"]))),
         "ki_sperren": tun(lambda d: zugaenge.sperren(str(d["id"]), bool(d["gesperrt"]))),
         "ki_entfernen": tun(lambda d: zugaenge.entfernen(str(d["id"]))),
     }
@@ -281,16 +303,43 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
             log.exception("Aktion fehlgeschlagen")
             return JSONResponse({"fehler": "Das hat nicht geklappt. Im Protokoll der App steht der Grund."}, 500)
 
+    async def bild_hochladen(request: Request) -> Response:
+        """Ein Bild vom Handy oder Rechner des Besitzers, gleich an eine Notiz gehängt."""
+        if request.headers.get("x-bobnet") != "1" or not request.headers.get("user-agent", "").startswith("Mozilla/"):
+            return JSONResponse({"fehler": "Bilder kannst du nur im Browser hochladen."}, 403)
+        if int(request.headers.get("content-length") or MAX_BYTES * 2) > MAX_BYTES + 100_000:
+            return JSONResponse({"fehler": f"Das Bild ist zu groß. Erlaubt sind {MAX_BYTES // 1_000_000} MB."}, 413)
+        try:
+            formular = await request.form(max_files=1, max_fields=5)
+            datei_ = formular.get("bild")
+            if datei_ is None or isinstance(datei_, str):
+                raise Ablehnung("Es kam kein Bild an.")
+            n = await asyncio.to_thread(speicher.bild_anhaengen, str(formular.get("pfad", "")), await datei_.read(), str(formular.get("was", "")), "Besitzer", True)
+            return JSONResponse(await asyncio.to_thread(_ganz, speicher, n), headers={"Cache-Control": "no-store"})
+        except Ablehnung as fehler:
+            return JSONResponse({"fehler": str(fehler)}, 400)
+        except Exception:
+            log.exception("Bild nicht übernommen")
+            return JSONResponse({"fehler": "Das Bild kam nicht an. Versuch es noch einmal."}, 500)
+
+    async def bild_zeigen(request: Request) -> Response:
+        pfad = speicher.bildablage.datei(request.path_params["kennung"])
+        if not pfad:
+            return JSONResponse({"fehler": "Dieses Bild gibt es nicht mehr."}, 404)
+        return FileResponse(pfad, media_type="image/webp", headers={"Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff",
+                                                                    "Content-Security-Policy": "default-src 'none'; sandbox"})
+
     async def datei(request: Request) -> Response:
         name = request.path_params.get("name") or "index.html"
         if name not in ("index.html", "stil.css", "app.js", "schrift.woff2"):
             return JSONResponse({"fehler": "Das gibt es nicht."}, 404)
         return FileResponse(OBERFLAECHE / name, headers={
             "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; "
+            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; "
                                        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"})
 
     return NurIngress(Starlette(routes=[
+        Route("/api/bild_hochladen", bild_hochladen, methods=["POST"]), Route("/bild/{kennung}", bild_zeigen),
         Route("/api/{aktion}", api, methods=["POST"]), Route("/", datei), Route("/{name}", datei),
     ]))
 

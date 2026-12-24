@@ -234,3 +234,38 @@ dialog p{margin:.7rem 0 1.25rem}
   .himmel{border-radius:18px;margin-left:-.35rem;margin-right:-.35rem}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* Bilder */
+.bildteil{margin:1.6rem 0;border-radius:var(--rund)}
+.bilder{display:grid;grid-template-columns:repeat(auto-fill,minmax(13rem,1fr));gap:1.1rem;margin-bottom:1rem}
+.bildkarte{margin:0;min-width:0}
+.bildflaeche{display:block;width:100%;padding:0;border:1px solid var(--linie);border-radius:10px;overflow:hidden;background:var(--mulde);cursor:zoom-in}
+.bildflaeche img{display:block;width:100%;height:10rem;object-fit:cover;object-position:top}
+.bildflaeche:hover{border-color:var(--leise)}
+.bildkarte figcaption{margin-top:.4rem;display:grid;gap:.1rem;overflow-wrap:anywhere}
+.fussreihe{display:flex;gap:0 1.1rem;flex-wrap:wrap}
+.ziel{outline:3px dashed var(--sonne-tief);outline-offset:6px}
+.streifen{grid-column:1/-1;display:flex;gap:.6rem;flex-wrap:wrap}
+.streifen button{position:relative;padding:0;border:0;background:none;cursor:pointer}
+.streifen img{display:block;height:4.6rem;width:4.6rem;object-fit:cover;border-radius:9px}
+.streifen button::after{content:"×";position:absolute;top:-.4rem;right:-.4rem;width:1.5rem;height:1.5rem;border-radius:50%;background:var(--sonne);color:var(--auf-sonne);font-weight:800;line-height:1.45rem;text-align:center}
+.merken .wahl .knopf{background:var(--nacht-tief);border-color:var(--nacht-rand);color:#fff;font-weight:500;min-height:0;padding:.45rem .75rem}
+.knopf svg{width:1.25rem;height:1.25rem;flex:none}
+dialog.gross{max-width:min(76rem,calc(100vw - 1.5rem));padding:1rem}
+dialog.gross img{display:block;max-width:100%;max-height:calc(100dvh - 11rem);margin:0 auto;border-radius:8px;cursor:zoom-out}
+dialog.gross p{margin:.8rem 0}
+
+/* Mehreres zurücknehmen */
+.tagzeile{display:flex;justify-content:space-between;align-items:baseline;gap:.2rem 1rem;flex-wrap:wrap;margin:1.6rem 0 .3rem}
+.tagzeile:first-child{margin-top:0}
+.tagzeile .tag{margin:0}
+.tagzeile .textknopf{font-size:.92rem;color:var(--leise)}
+dialog.vorschau{width:min(38rem,calc(100vw - 2rem))}
+.rolle{max-height:45dvh;overflow-y:auto;margin-bottom:1.25rem}
+.rolle h3{margin-top:.9rem}
+.rolle ul{margin:.3rem 0 0;padding-left:1.2rem}
+.haken{display:flex;gap:.6rem;align-items:center;margin:.6rem 0;cursor:pointer}
+.haken input{width:1.2rem;height:1.2rem;accent-color:var(--sonne-tief)}
+.aehnlich{margin-top:2rem}
+.aehnlich h2{font-size:1.0625rem;color:var(--leise)}
+@media (max-width:46rem){.bilder{grid-template-columns:repeat(2,minmax(0,1fr));gap:.9rem}.bildflaeche img{height:8rem}}
