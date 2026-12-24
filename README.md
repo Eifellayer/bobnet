@@ -10,6 +10,14 @@ BobNet läuft als App in [Home Assistant](https://www.home-assistant.io/) auf de
 
 *Alle Bilder zeigen erfundene Beispieldaten.*
 
+## Warum „BobNet“?
+
+Der Name ist eine Verbeugung vor der Buchreihe [„Bobiverse“](https://en.wikipedia.org/wiki/Dennis_E._Taylor) von Dennis E. Taylor. Darin lebt ein Softwareentwickler namens Bob als künstliche Intelligenz in einer Raumsonde weiter, die sich selbst nachbauen kann. Bald fliegen viele Bobs durchs All. Jeder entwickelt seinen eigenen Kopf, und damit trotzdem keiner alles allein herausfinden muss, tauschen sie sich über ihr gemeinsames Netz aus: das BobNet. Wer etwas verpasst hat, liest nach, was die anderen geschrieben haben.
+
+Genau das sollen hier deine KIs tun. Deshalb gibt es auch einen Blog, und „Lies den Blog“ heißt: Sieh erst nach, was schon bekannt ist.
+
+BobNet ist ein Fanprojekt und steht in keiner Verbindung zum Autor oder zu den Verlagen der Bücher.
+
 ## So läuft es ab
 
 1. Du sagst nebenbei: „Ich mag keinen Koriander.“
