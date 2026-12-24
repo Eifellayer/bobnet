@@ -121,6 +121,13 @@ label.zeile{display:block;font-weight:600;margin:0 0 .35rem}
 .projekte{list-style:none;margin:0;padding:0}
 .projekte li{padding:.7rem 0;border-bottom:1px solid var(--linie)}
 .projekte li:last-child{border:0}
+.treue{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(19rem,100%),1fr));gap:1.25rem 2.5rem}
+.treue h3{margin:0 0 .35rem}
+.treue ul{list-style:none;margin:0;padding:0}
+.treue li{padding:.2rem 0 .2rem 1.6rem;position:relative}
+.treue li::before{position:absolute;left:0;content:"–";color:var(--leise)}
+.treue .gut::before{content:"✓";color:var(--link);font-weight:700}
+.treue .naja::before{content:"!";left:.25rem;color:var(--gefahr);font-weight:700}
 
 /* Lexikon */
 .lexikon{display:grid;grid-template-columns:14.5rem minmax(0,1fr);gap:2rem 3rem;align-items:start}

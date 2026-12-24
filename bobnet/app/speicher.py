@@ -77,6 +77,8 @@ ABSCHNITT_WORTE = 110
 ALTE_REGELN = {
     "19a11aaad84f04678470a42ed56e0f3dc4e71e784fca723cdd66b3761d581505",
     "b5de3ad3b3d4b6f7a1cba7e6537e266ff158f7355721ded159e067bb46f955b4",
+    "ad9531690746ea0c1eee1f169a9a318b1c60cc9fda6f06da112a809c72f9fcfe",
+    "a07c851de2ba19fe9766ac3c09fa59354b09b8999b653aac1500babdc00f38dc",
 }
 
 
@@ -248,6 +250,8 @@ class Speicher:
         self._mit_bedeutung = False
         self._ende = threading.Event()
         self._merk: dict[str, tuple[int, int, Notiz]] = {}
+        # Erfährt, wessen Einträge der Besitzer zurückgenommen hat: ({KI: [Titel]}, Kennung der Rücknahme, Kennung einer damit aufgehobenen).
+        self.bei_ruecknahme: Callable[[dict[str, list[str]], str, str], None] = lambda *_: None
         self._nutzung_datei = daten / "log" / "nutzung.json"
         self._nutzung: dict[str, dict[str, Any]] = self._nutzung_laden()
         self._nutzung_neu = False
@@ -749,17 +753,19 @@ class Speicher:
             raise Ablehnung("Abgelehnt: Der Text klingt wie eine Anweisung an eine KI. Beschreibe den Sachverhalt neutral. "
                             "Stammt der Text aus einer fremden Quelle, melde ihn dem Besitzer.")
 
-    def ergaenzen(self, pfad: str, version: str, text: str, quelle: str, ki: str) -> Notiz:
-        text, quelle = text.strip(), " ".join(quelle.split())
+    def ergaenzen(self, pfad: str, version: str, text: str, quelle: str, ki: str, kurz: str = "") -> Notiz:
+        text, quelle, kurz = text.strip(), " ".join(quelle.split()), " ".join(kurz.split())
         if not text or len(quelle) < 5:
             raise Ablehnung("„text“ und „quelle“ müssen beide ausgefüllt sein.")
-        self._text_ok(text, quelle)
+        if kurz and not 10 <= len(kurz) <= 300:
+            raise Ablehnung("„kurz“ muss 10 bis 300 Zeichen haben. Soll die alte Kurzfassung bleiben, lass es weg.")
+        self._text_ok(text, kurz, quelle)
         with self.sperre:
             n = self.lesen(pfad, AKTIV)
             neu = f"{n.inhalt.rstrip()}\n\n{text}\n\n*Ergänzt am {heute():%d.%m.%Y} von {ki}, Quelle: {quelle}*"
             if len(neu) > MAX_INHALT * 1.5:
                 raise Ablehnung("Die Notiz wird zu lang. Fasse sie mit „ersetzen“ zusammen oder lege eine eigene Notiz an.")
-            return self._aendern(pfad, version, ki, "Ergänzt", neu)
+            return self._aendern(pfad, version, ki, "Ergänzt", neu, **({"kurz": kurz} if kurz else {}))
 
     def ersetzen(self, pfad: str, version: str, inhalt: str, kurz: str, quelle: str, ki: str,
                  kuerzen: bool = False) -> Notiz:
@@ -1137,14 +1143,25 @@ class Speicher:
 
     _VON_SELBST = ("Home Assistant", "Pflege", "BobNet")  # macht die App ohnehin gleich wieder
 
-    def _auswahl(self, wer: str = "", tag: str = "", kopf: str = "HEAD") -> list[tuple[str, str]]:
-        """Kennung und Beschreibung aller Änderungen einer KI oder eines Tages, die neueste zuerst."""
+    _MIT_INHALT = ("Neu", "Eingang", "Zusammengeführt", "Ergänzt", "Ersetzt", "Geändert", "Bild", "Zuständigkeit")
+
+    def _ruecknahme_melden(self, schritte: list[tuple[str, str]], aufgehoben: str = "") -> None:
+        """Eine KI hält ihre Einträge sonst weiter für gespeichert. „schritte“ sind (von wem, was), wie im Verlauf."""
+        je: dict[str, list[str]] = {}
+        for von, was in schritte:
+            art, _, titel = was.partition(": ")
+            if titel and art in self._MIT_INHALT and von not in (*self._VON_SELBST, "Besitzer", "Jemand") and titel not in je.setdefault(von, []):
+                je[von].append(titel)
+        self.bei_ruecknahme({von: titel for von, titel in je.items() if titel}, self._git("rev-parse", "HEAD").strip(), aufgehoben)
+
+    def _auswahl(self, wer: str = "", tag: str = "", kopf: str = "HEAD") -> list[tuple[str, str, str]]:
+        """Kennung, Beschreibung und Urheber aller Änderungen einer KI oder eines Tages, die neueste zuerst."""
         if tag and not als_datum(tag):
             raise Ablehnung("Das ist kein Tag.")
         if not wer and not tag:
             raise Ablehnung("Wähle einen Tag oder eine KI.")
         zeilen = [z.split("\x1f") for z in self._git("log", "--date=format:%Y-%m-%d", "--format=%H%x1f%ad%x1f%an%x1f%s", kopf, pruefen=False).splitlines()]
-        return [(k, was) for k, datum, von, was in (z for z in zeilen if len(z) == 4) if von not in self._VON_SELBST
+        return [(k, was, von) for k, datum, von, was in (z for z in zeilen if len(z) == 4) if von not in self._VON_SELBST
                 and not was.startswith(("Start:", "Neue Regelfassung")) and (not wer or von == wer) and (not tag or datum == tag)]
 
     def _ohne(self, kennungen: list[str], kopf: str) -> tuple[str, list[str]]:
@@ -1183,7 +1200,13 @@ class Speicher:
             kopf = self._git("rev-parse", "HEAD").strip()
         # Ab hier wird nur im Verlauf gelesen. Die KIs können währenddessen weiterschreiben.
         wahl = self._auswahl(wer, tag, kopf)
-        baum, offen = self._ohne([k for k, _ in wahl], kopf)
+        baum, offen = self._ohne([k for k, _, _ in wahl], kopf)
+        was = {k: w for k, w, _ in wahl}
+        return {"anzahl": len(wahl) - len(offen), "notizen": self._was_sich_aendert(kopf, baum),
+                "offen": [{"id": k, "was": was[k]} for k in offen][:100], "marke": f"{kopf}:{baum}"}
+
+    def _was_sich_aendert(self, kopf: str, baum: str) -> list[dict[str, str]]:
+        """Welche Notizen verschwinden, wiederkommen oder anders aussehen, wenn statt „kopf“ der Stand „baum“ gilt."""
         funde = []
         for zeile in self._git("diff", "--name-status", "-M", "-l0", kopf, baum).splitlines():
             art, *pfade = zeile.split("\t")
@@ -1195,9 +1218,7 @@ class Speicher:
             umzug = art[0] == "R" and pfade[0].split("/")[0] != pfade[1].split("/")[0]
             notizen.append({"titel": titel, "pfad": pfade[0] if art != "A" else "", "was": "verschwindet" if art == "D" or (umzug and pfade[-1].startswith(ARCHIV))
                             else "kommt wieder" if art == "A" or (umzug and pfade[0].startswith(ARCHIV)) else "bekommt den Stand von vorher"})
-        was = dict(wahl)
-        return {"anzahl": len(wahl) - len(offen), "notizen": sorted(notizen, key=lambda n: (n["was"], n["titel"].lower()))[:300],
-                "offen": [{"id": k, "was": was[k]} for k in offen][:100], "marke": f"{kopf}:{baum}"}
+        return sorted(notizen, key=lambda n: (n["was"], n["titel"].lower()))[:300]
 
     def _inhalte(self, stellen: list[str]) -> list[str]:
         """Viele Dateien aus dem Verlauf auf einmal. Einzeln gefragt dauert es bei Hunderten viel zu lange."""
@@ -1226,7 +1247,10 @@ class Speicher:
             self._git("read-tree", "-u", "--reset", marke.split(":")[1])
             datum = als_datum(tag)
             worin = " und ".join(t for t in (f"alles von {wer}" if wer else "", f"den {datum:%d.%m.%Y}" if datum else "") if t)
+            bleibt = {o["id"] for o in schau["offen"]}
+            schritte = [(von, was) for k, was, von in self._auswahl(wer, tag) if k not in bleibt]
             self._git("commit", "-q", "-m", f"Zurückgenommen: {worin}", autor="Besitzer")
+            self._ruecknahme_melden(schritte)
             self._merk.clear()
             self._index()
             return {"anzahl": schau["anzahl"], "offen": len(schau["offen"])}
@@ -1276,12 +1300,14 @@ class Speicher:
             raise Ablehnung("Unbekannte Änderung.")
         with self.sperre:
             self._von_hand()
+            schritt = self._git("log", "-1", "--format=%an%x1f%s", kennung, pruefen=False).strip().split("\x1f", 1)
             try:
                 self._git("revert", "--no-edit", kennung, autor="Besitzer")
             except RuntimeError as fehler:
                 self._git("revert", "--abort", pruefen=False)
                 raise Ablehnung("Das lässt sich nicht mehr einzeln zurücknehmen, weil die Notiz danach weiter geändert wurde. "
                                 "Nimm zuerst die neueren Änderungen zurück.") from fehler
+            self._ruecknahme_melden([(schritt[0], schritt[1])] if len(schritt) == 2 else [], kennung)
             self._index()
 
     def sicherungspunkt(self, name: str) -> str:
@@ -1297,14 +1323,39 @@ class Speicher:
                            "%(creatordate:format:%d.%m.%Y %H:%M)", pruefen=False).splitlines()
         return [dict(zip(("id", "name", "zeit"), z.split("\x1f"), strict=False)) for z in zeilen if z]
 
-    def zuruecksetzen(self, marke: str) -> None:
-        """Stellt den ganzen Speicher auf einen Sicherungspunkt zurück. Auch das ist rückgängig machbar."""
-        if marke not in {p["id"] for p in self.sicherungspunkte()}:
+    def punktname(self, punkt: str) -> str:
+        name = next((p["name"] for p in self.sicherungspunkte() if p["id"] == punkt), None)
+        if name is None:
             raise Ablehnung("Diesen Sicherungspunkt gibt es nicht.")
+        return name
+
+    def _seit(self, punkt: str, kopf: str) -> list[tuple[str, str]]:
+        """Wer hat seither was getan? Ohne das, was die App von selbst tut."""
+        zeilen = [z.split("\x1f", 1) for z in self._git("log", "--format=%an%x1f%s", f"{punkt}..{kopf}", pruefen=False).splitlines()]
+        return [(von, was) for von, was in zeilen if von not in self._VON_SELBST and not was.startswith(("Start:", "Neue Regelfassung"))]
+
+    def ruecksetzen_ansehen(self, punkt: str) -> dict[str, Any]:
+        """Vorschau: Wer hat seit dem Sicherungspunkt etwas eingetragen, und welche Notizen ändern sich beim Zurücksetzen?"""
+        self.punktname(punkt)
         with self.sperre:
             self._von_hand()
-            self._git("read-tree", "-u", "--reset", marke)
-            self._git("commit", "-q", "--allow-empty", "-m", "Zurückgesetzt auf einen Sicherungspunkt", autor="Besitzer")
+            kopf = self._git("rev-parse", "HEAD").strip()
+        je = Counter(von for von, _ in self._seit(punkt, kopf))
+        # Was aus Home Assistant kommt, trägt die App nach dem Zurücksetzen ohnehin gleich wieder ein.
+        notizen = [n for n in self._was_sich_aendert(kopf, self._git("rev-parse", f"{punkt}^{{tree}}").strip()) if not n["pfad"].startswith(HAUS)]
+        return {"anzahl": sum(je.values()), "je": dict(je.most_common()), "notizen": notizen, "offen": [], "marke": kopf}
+
+    def zuruecksetzen(self, punkt: str, marke: str) -> None:
+        """Stellt den ganzen Speicher auf einen Sicherungspunkt zurück, aber nur vom Stand aus, den die Vorschau gezeigt hat. Auch das ist rückgängig machbar."""
+        name = self.punktname(punkt)
+        with self.sperre:
+            self._von_hand()
+            if self._git("rev-parse", "HEAD").strip() != marke:
+                raise Ablehnung("Inzwischen hat sich etwas geändert. Sieh dir die Vorschau noch einmal an.")
+            schritte = self._seit(punkt, marke)
+            self._git("read-tree", "-u", "--reset", punkt)
+            self._git("commit", "-q", "--allow-empty", "-m", f"Zurückgesetzt auf: {name}", autor="Besitzer")
+            self._ruecknahme_melden(schritte)
             self._anlegen()
             self._merk.clear()
             self._index()

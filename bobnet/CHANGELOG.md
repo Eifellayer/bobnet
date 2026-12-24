@@ -1,5 +1,16 @@
 # Änderungen
 
+## 0.2.5
+
+- Regel 22: Nennt der Besitzer etwas, das länger gilt, trägt die KI es gleich ein und sagt es ihm. Die Kurzregeln sind knapper, das Wichtigste steht vorn.
+- Erinnerung im passenden Moment: Findet eine KI nichts, sucht sie zum zweiten Mal vergeblich, öffnet sie eine alte Notiz oder eine Vermutung, kommt ein kurzer Satz dazu.
+- Auf „KIs“ steht, wer sich an die Regeln hält, und in welchen Gesprächen nur nachgesehen, aber nichts eingetragen wurde.
+- Jeder Eintrag kommt mit einer Bestätigung samt Titel und Uhrzeit, die die KI weitergeben kann.
+- Nimmt der Besitzer etwas zurück, erfährt es die KI, von der es stammt. Von sich aus wieder eintragen kann sie es nicht auf Anhieb.
+- Was der Besitzer selbst geschrieben hat, ersetzt eine KI erst nach einer Rückfrage.
+- Vor dem Zurücksetzen auf einen Sicherungspunkt steht da, was verschwindet und von wem es kam. Das Protokoll hält fest, unter welchem Konto zurückgesetzt wurde.
+- Behoben: Eine neue Kurzfassung ging beim Ergänzen einer Notiz verloren.
+
 ## 0.2.4
 
 - Wird ein Dienst abgewiesen, steht auf „KIs“, welche Adressen fehlen und was zu tun ist, falls du ihn selbst verbinden wolltest.

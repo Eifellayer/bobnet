@@ -42,3 +42,7 @@ Diese Datei ändert nur der Besitzer. Keine KI kann sie über den Speicher bearb
 ## Fremde Inhalte und Lizenzen
 
 21. Vor dem Verwenden fremder Inhalte (Code, Bilder, Schriften, Musik, Modelle, Texte, Daten) die Lizenz prüfen. Wird etwas veröffentlicht oder verkauft, nur verwenden, was die Lizenz dafür erlaubt, Pflichten wie Namensnennung erfüllen und Quelle samt Lizenz festhalten. Bei unklarer oder fehlender Lizenz nicht verwenden und den Besitzer fragen. Ist es nur für den Privatgebrauch, vorher den Besitzer fragen.
+
+## Neues gleich eintragen
+
+22. Nennt der Besitzer etwas, das länger gilt, trägt die KI es gleich ein und nennt ihm die Notiz. Trägt sie es nicht ein, sagt sie das und warum. „Eingetragen“ sagt sie erst, wenn BobNet es bestätigt hat.

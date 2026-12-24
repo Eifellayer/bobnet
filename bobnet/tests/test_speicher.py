@@ -176,9 +176,26 @@ def test_besitzer_und_sicherungspunkt(sp):
     n2 = sp.selbst_aendern(n.pfad, n.version, "Ich trinke lieber Tee.", titel="Getränke am Morgen", art="wissen")
     assert n2.pfad == "03-Wissen/getraenke-am-morgen.md" and n2.kopf["kurz"] == "Ich trinke lieber Tee."
     merken(sp)
-    sp.zuruecksetzen(marke)
+    schau = sp.ruecksetzen_ansehen(marke)
+    assert schau["je"] == {"Besitzer": 2, "Claude": 1}  # umbenannt und neu geschrieben
+    assert {(x["titel"], x["was"]) for x in schau["notizen"]} == {
+        ("Getränke am Morgen", "verschwindet"), ("Ich trinke Kaffee am liebsten schwarz", "kommt wieder"), ("Wärmepumpe steht im Keller", "verschwindet")}
+    spaeter, _ = merken(sp, titel="Pufferspeicher 300 Liter", ki="Grok")
+    with pytest.raises(Ablehnung, match="Inzwischen"):
+        sp.zuruecksetzen(marke, schau["marke"])
+    schau = sp.ruecksetzen_ansehen(marke)
+    assert schau["je"] == {"Besitzer": 2, "Claude": 1, "Grok": 1}
+    vorher = {x.pfad: x.inhalt for x in sp.alle()}
+    sp.zuruecksetzen(marke, schau["marke"])
     assert [x.inhalt.strip() for x in sp.alle()] == ["Ich trinke Kaffee am liebsten schwarz. Zucker nie."]
     assert sp.finden("Wärmepumpe") == [] and sp.sicherungspunkte()[0]["name"] == "Vor dem Testbetrieb"
+    assert sp.ruecksetzen_ansehen(marke)["notizen"] == []
+    # Auch das Zurücksetzen lässt sich aufheben, selbst wenn danach schon jemand weitergeschrieben hat
+    neu, _ = merken(sp, titel="Regenfass 200 Liter", inhalt="Steht hinter dem Schuppen.")
+    sp.rueckgaengig(next(e["id"] for e in sp.aenderungen(10) if e["was"] == "Zurückgesetzt auf: Vor dem Testbetrieb"))
+    assert {x.pfad: x.inhalt for x in sp.alle()} == {**vorher, neu.pfad: neu.inhalt} and spaeter.pfad in vorher
+    with pytest.raises(Ablehnung, match="gibt es nicht"):
+        sp.ruecksetzen_ansehen("HEAD")
 
 
 def test_umordnen_und_handarbeit(sp):
@@ -375,9 +392,10 @@ def test_neue_regelfassung_nur_wenn_unveraendert(tmp_path):
     sp = Speicher(Einstellungen(suchmodell="aus"), tmp_path / "n", tmp_path / "d")
     regeln, kurz = (sp.wurzel / "00-Regeln" / f"{n}.md" for n in ("Regeln", "Kurzregeln"))
     neu = regeln.read_text()
-    assert "21. Vor dem Verwenden fremder Inhalte" in neu and "Lizenz" in kurz.read_text()
-    alt = neu.split("\n\n## Fremde Inhalte")[0] + "\n"
-    assert hashlib.sha256(alt.encode()).hexdigest() in ALTE_REGELN
+    assert "21. Vor dem Verwenden fremder Inhalte" in neu and "Lizenz" in kurz.read_text() and "22. Nennt der Besitzer etwas, das länger gilt" in neu
+    alt = neu.split("\n\n## Neues gleich eintragen")[0] + "\n"
+    for fassung in (alt, neu.split("\n\n## Fremde Inhalte")[0] + "\n"):
+        assert hashlib.sha256(fassung.encode()).hexdigest() in ALTE_REGELN
     sp.regeln_setzen("Regeln", alt)
     sp.regeln_setzen("Kurzregeln", "1. Meine eigene kurze Fassung der Regeln.")
     sp.schliessen()

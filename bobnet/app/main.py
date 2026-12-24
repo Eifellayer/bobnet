@@ -235,6 +235,7 @@ async def laufen() -> None:
     zugaenge = Zugaenge(DATEN / "zugang" / "zugang.db", einst.erlaubte_dienste)
     logbuch = Logbuch(DATEN / "log" / "log.db", einst.log_tage, einst.suchtexte_tage)
     speicher = await asyncio.to_thread(Speicher, einst)
+    speicher.bei_ruecknahme = logbuch.zurueckgenommen
     speicher.bedeutungssuche_starten()
     adresse = adresse_ermitteln(einst)
     log.info("BobNet %s, %s Notizen, dazu %s aus Home Assistant, öffentliche Adresse: %s", VERSION, len(speicher.alle()), len(speicher.alle(HAUS)), adresse or "keine")

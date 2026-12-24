@@ -45,7 +45,7 @@ _NEBENBEI = ("Prüfdaten", "Start:")
 # Home Assistant voll steuert, kann sich als Browser ausgeben oder die Dateien direkt ändern.
 OHNE_BROWSER = "Home Assistant, ohne Browser"
 HAUSGRUPPEN = {"haus:raeume": "Räume und Geräte", "haus:ablaeufe": "Automationen, Skripte und Apps"}
-SCHALTER = frozenset({"ki_recht", "ki_bereich", "ki_sperren", "ki_entfernen", "freigeben", "code", "schluessel"})
+SCHALTER = frozenset({"ki_recht", "ki_bereich", "ki_sperren", "ki_entfernen", "freigeben", "code", "schluessel", "zuruecksetzen", "zuruecknehmen"})
 NUR_NACHSEHEN = frozenset({"ueberblick", "suchen", "liste", "notiz", "verlauf", "karte", "unterschied", "kis", "statistik", "regeln", "punkt", "bilder", "tage", "vorschau", "luecken"})
 
 
@@ -56,10 +56,14 @@ def satz(eintrag: dict[str, str]) -> dict[str, str] | None:
         return None
     wer = {"Besitzer": "Du", "Pflege": "Der Speicher"}.get(eintrag["wer"], eintrag["wer"])
     zurueck = re.fullmatch(r'(?:Revert|Reapply) "(.*)"', was)
-    if zurueck:
+    if zurueck and zurueck.group(1).startswith("Zurückgesetzt"):
+        text = "hat das Zurücksetzen auf einen Sicherungspunkt " + ("doch wieder gelten lassen" if was.startswith("Reapply") else "aufgehoben, alles ist wieder da")
+    elif zurueck:
         innen = zurueck.group(1).removeprefix('Revert "')
         doch = was.startswith("Reapply") or innen != zurueck.group(1) or innen.startswith("Zurückgenommen: ")
         text = f"hat {'das Zurücknehmen wieder aufgehoben' if doch else 'eine Änderung zurückgenommen'}: „{innen.split(': ', 1)[-1].rstrip(chr(34))}“"
+    elif was.startswith("Zurückgesetzt auf: "):
+        text = f"hat den Speicher auf den Sicherungspunkt „{was.removeprefix('Zurückgesetzt auf: ')}“ zurückgesetzt"
     elif was.startswith("Zurückgesetzt"):
         text = "hat den Speicher auf einen Sicherungspunkt zurückgesetzt"
     elif was.startswith("Hausdaten: "):
@@ -221,7 +225,10 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
 
     def kis(_: dict) -> dict:
         return {"kis": [vars(z) for z in zugaenge.alle()], "protokoll": zugaenge.protokoll(80), "adresse": adresse,
-                "port": PORT_MCP, "netz": netz(), "eingestellt": zugaenge.eingestellt(), "rollen": ROLLEN, "bereiche": BEREICHE, "gruppen": gruppen(),
+                "port": PORT_MCP, "netz": netz(), "eingestellt": zugaenge.eingestellt(),
+                # Wer nicht eintragen darf, hat auch nichts ausgelassen.
+                "nur_nachgesehen": [g for g in logbuch.nur_nachgesehen() if g["wer"] in {z.name for z in zugaenge.alle() if z.rolle != "lesen"}][:6],
+                "regeltreue": logbuch.regeltreue(), "rollen": ROLLEN, "bereiche": BEREICHE, "gruppen": gruppen(),
                 "spuren": dict(sum((Counter(t["je"]) for t in speicher.tage()), Counter()))}
 
     def bilder(_: dict) -> dict:
@@ -267,7 +274,7 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
     aktionen: dict[str, Callable[[dict], dict]] = {
         "ueberblick": ueberblick, "suchen": suchen, "liste": liste, "verlauf": verlauf, "karte": karte, "unterschied": unterschied, "kis": kis,
         "notiz": oeffnen, "bilder": bilder, "tage": lambda _: {"tage": speicher.tage()},
-        "vorschau": lambda d: speicher.ruecknahme_ansehen(str(d.get("wer") or ""), str(d.get("tag") or "")),
+        "vorschau": lambda d: speicher.ruecksetzen_ansehen(str(d["punkt"])) if d.get("punkt") else speicher.ruecknahme_ansehen(str(d.get("wer") or ""), str(d.get("tag") or "")),
         "zuruecknehmen": lambda d: speicher.zuruecknehmen(str(d["marke"]), str(d.get("wer") or ""), str(d.get("tag") or "")),
         "bild_loeschen": tun(lambda d: speicher.bild_loeschen(str(d["pfad"]), str(d["id"]))),
         "bild_beschreiben": tun(lambda d: speicher.bild_beschreiben(str(d["pfad"]), str(d["id"]), str(d.get("was") or ""))),
@@ -285,7 +292,7 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
         "loeschen": tun(lambda d: speicher.loeschen(str(d["pfad"]))),
         "rueckgaengig": tun(lambda d: speicher.rueckgaengig(str(d["id"]))),
         "punkt": tun(lambda d: speicher.sicherungspunkt(str(d.get("name", "")))),
-        "zuruecksetzen": tun(lambda d: speicher.zuruecksetzen(str(d["id"]))),
+        "zuruecksetzen": tun(lambda d: speicher.zuruecksetzen(str(d["punkt"]), str(d["marke"]))),
         "regeln": lambda _: speicher.regeln(),
         "regeln_setzen": tun(lambda d: speicher.regeln_setzen(str(d["name"]), str(d["text"]))),
         "luecken": luecken, "luecke_weg": tun(lambda d: logbuch.abhaken(str(d["frage"]))),
@@ -298,9 +305,11 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
     }
 
     def schaltung(name: str, d: dict) -> str:
-        """Ein Satz fürs Protokoll, wenn auf der Seite an Rechten gedreht wird. Muss vor der Änderung laufen, sonst fehlt der Name."""
+        """Ein Satz fürs Protokoll, wenn auf der Seite an Rechten gedreht oder viel auf einmal zurückgenommen wird. Muss vor der Änderung laufen, sonst fehlt der Name."""
         ki = next((z.name for z in zugaenge.alle() if z.id == d.get("id")), "Eine KI")
-        return {"ki_recht": lambda: f"{ki}: {ROLLEN[d['rolle']]}", "ki_bereich": lambda: f"{ki}: {BEREICHE[d['bereich']]}",
+        worin = " und ".join(filter(None, (f"alles von {d['wer']}" if d.get("wer") else "", f"den Tag {d['tag']}" if d.get("tag") else "")))
+        return {"zuruecksetzen": lambda: f"BobNet auf „{speicher.punktname(str(d['punkt']))}“ zurückgesetzt", "zuruecknehmen": lambda: f"Zurückgenommen: {worin}",
+                "ki_recht": lambda: f"{ki}: {ROLLEN[d['rolle']]}", "ki_bereich": lambda: f"{ki}: {BEREICHE[d['bereich']]}",
                 "ki_sperren": lambda: f"{ki}: {'gesperrt' if d['gesperrt'] else 'entsperrt'}", "ki_entfernen": lambda: f"{ki}: entfernt",
                 "freigeben": lambda: f"Auswahl für fremde KIs: „{HAUSGRUPPEN.get(str(d['gruppe']), str(d['gruppe']))}“ {'dazu' if d['ja'] else 'weg'}",
                 "code": lambda: f"Code für eine neue KI erzeugt ({ROLLEN[d['rolle']]}, {BEREICHE[d.get('bereich') or 'alles']})",

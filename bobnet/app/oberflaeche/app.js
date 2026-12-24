@@ -188,22 +188,27 @@ async function bilder() {
 
 /* --- Mehreres zurücknehmen ------------------------------------------------------------------------- */
 
-/** Zeigt zuerst, was sich ändert, und nimmt dann alles auf einmal zurück. */
+/** Zeigt zuerst, was sich ändert, und nimmt dann alles auf einmal zurück. Mit „punkt“ in der Wahl geht es ganz auf einen Sicherungspunkt zurück. */
 async function zuruecknehmen(wahl, titel) {
-  const v = await rufen("vorschau", wahl);
+  const v = await rufen("vorschau", wahl), ganz = Boolean(wahl.punkt), knopftext = ganz ? "Zurücksetzen" : "Zurücknehmen";
+  if (!v.notizen.length && ganz) { melden("Seit diesem Sicherungspunkt hat sich an den Notizen nichts geändert."); return; }
   if (!v.notizen.length) { melden(v.offen.length ? "Das geht nicht mehr: An diesen Notizen wurde danach weitergeschrieben." : "Hier gibt es nichts mehr zurückzunehmen."); return; }
   const gruppe = (kopf, liste) => (liste.length ? [el("h3", {}, `${kopf} (${liste.length})`), el("ul", {}, liste.slice(0, 40).map((t) => el("li", {}, t)), liste.length > 40 && el("li", {}, `und ${liste.length - 40} weitere`))] : null);
   const nach = (w) => v.notizen.filter((n) => n.was === w).map((n) => n.titel);
   const ja = await new Promise((fertig) => {
     const d = el("dialog", { class: "vorschau", "aria-label": titel, onclose: () => { d.remove(); fertig(d.returnValue === "ja"); } }, el("h2", {}, titel),
-      el("p", {}, `Das nimmt ${viele(v.anzahl, "Änderung", "Änderungen")} zurück. Danach kannst du es dir immer noch anders überlegen.`),
+      ganz ? [el("p", {}, "Damit verlierst du alles, was seitdem eingetragen wurde: ", Object.entries(v.je).map(([wer, n], i) => [i ? ", " : "", `${viele(n, "Änderung", "Änderungen")} `, el("strong", {}, wer === "Besitzer" ? "von dir" : `von ${wer}`)]), "."),
+        el("p", { class: "klein" }, "Im Blog kannst du das Zurücksetzen wieder aufheben. Willst du nur die Einträge einer KI oder eines Tages loswerden, geht das im Blog einzeln.")]
+        : el("p", {}, `Das nimmt ${viele(v.anzahl, "Änderung", "Änderungen")} zurück. Danach kannst du es dir immer noch anders überlegen.`),
+      el("p", { class: "klein" }, wahl.wer !== "Besitzer" && !(ganz && Object.keys(v.je).every((w) => w === "Besitzer")) && "Deine KIs erfahren beim nächsten Mal, welche ihrer Einträge weg sind. ", "Der alte Text bleibt im Blog nachlesbar."),
       el("div", { class: "rolle" }, gruppe("Verschwindet", nach("verschwindet")), gruppe("Kommt wieder", nach("kommt wieder")), gruppe("Bekommt den Stand von vorher", nach("bekommt den Stand von vorher")),
         v.offen.length ? [gruppe("Bleibt, wie es ist", v.offen.map((o) => o.was.replace(/^[^:]*: /, ""))), el("p", { class: "klein" }, "Daran hat danach noch jemand weitergeschrieben. Das ginge sonst verloren.")] : null),
-      el("form", { method: "dialog", class: "knopfreihe" }, el("button", { class: "knopf du", value: "ja" }, "Zurücknehmen"), el("button", { class: "knopf", value: "" }, "Abbrechen")));
+      el("form", { method: "dialog", class: "knopfreihe" }, el("button", { class: ganz ? "knopf weg" : "knopf du", value: "ja" }, knopftext), el("button", { class: "knopf", value: "" }, "Abbrechen")));
     document.body.append(d);
     d.showModal();
   });
   if (!ja) return;
+  if (ganz) { await aendern("zuruecksetzen", { punkt: wahl.punkt, marke: v.marke }, "Zurückgesetzt."); await zeigen(); return; }
   await aendern("zuruecknehmen", { ...wahl, marke: v.marke }, `${viele(v.anzahl, "Änderung", "Änderungen")} zurückgenommen.`);
   await zeigen();
 }
@@ -569,11 +574,31 @@ async function kis() {
         el("select", { class: "feld", style: "width:auto", "aria-label": `Was darf ${k.name}?`, onchange: (e) => nochmal("ki_recht", { id: k.id, rolle: e.target.value }, "Geändert.")().catch((f) => melden(f.message, null, true)) }, Object.entries(RECHTE).map(([r, t]) => el("option", { value: r, selected: r === k.rolle }, t))),
         knopf(k.gesperrt ? "Entsperren" : "Sperren", nochmal("ki_sperren", { id: k.id, gesperrt: !k.gesperrt }, k.gesperrt ? `${k.name} darf wieder hinein.` : `${k.name} ist ausgesperrt.`)),
         knopf("Entfernen", async () => { if (await fragen(`${k.name} entfernen?`, "Die KI muss sich danach neu verbinden. Ihre Notizen bleiben erhalten.", "Entfernen", "weg")) await nochmal("ki_entfernen", { id: k.id }, "Entfernt.")(); }, "weg")))) : el("p", { class: "leer" }, "Noch ist keine KI verbunden.")),
+    regeltreue(d),
+    d.nur_nachgesehen.length ? el("section", { class: "abschnitt" }, el("h2", {}, "Nachgesehen, aber nichts eingetragen"),
+      el("p", { style: "margin-bottom:.6rem;max-width:66ch" }, "Das ist oft richtig so, zum Beispiel wenn du nur etwas wissen wolltest. Fehlt dir etwas, sag der KI in dem Gespräch: „Trag das in BobNet ein.“"),
+      el("ul", { class: "projekte" }, d.nur_nachgesehen.map((g) => el("li", {}, el("p", {}, el("strong", {}, g.wer), g.projekt ? ` bei „${g.projekt}“` : ""),
+        el("p", { class: "klein" }, gross(seitZeit(g.zeit)), g.gesucht.length ? `, gesucht: ${g.gesucht.map((t) => `„${t.length > 70 ? `${t.slice(0, 70)} …` : t}“`).join(" und ")}` : "",
+          g.abgewiesen ? ". Ein Eintrag wurde versucht, aber nicht angenommen." : ""))))) : null,
     el("div", { class: "zweispaltig" }, el("div", {}, el("section", { class: "abschnitt" }, el("h2", {}, "KI verbinden"), kopplung(d)), auswahl(d)),
       el("section", { class: "abschnitt" }, el("h2", {}, "Wurde jemand abgewiesen?"), fremde.length ? el("ul", { class: "projekte" }, fremde.slice(0, 12).map((p, i) => el("li", {}, el("p", {}, p.wer), p.wer.startsWith("Fremder Dienst (") && fremde.findIndex((q) => q.wer === p.wer) === i && el("p", { class: "klein" }, "Nur wenn du ihn gerade selbst verbinden wolltest: Trag die Adressen aus der Klammer in den Einstellungen der App bei „Erlaubte Dienste“ ein und starte BobNet neu. Sonst ist alles richtig so."), el("p", { class: "klein" }, `${p.ergebnis.replace("abgewiesen: ", "")}, ${p.anzahl > 1 ? `${p.anzahl} Mal, ` : ""}${seitZeit(p.zeit)}`)))) : el("p", { class: "leer" }, "Bisher hat niemand Fremdes angeklopft."),
-        d.eingestellt.length ? el("div", { style: "margin-top:2rem" }, el("h2", {}, "Zuletzt an den Rechten geändert"), el("ul", { class: "projekte" }, d.eingestellt.map((p) => el("li", {}, el("p", {}, p.ziel), el("p", { class: "klein" }, `${seitZeit(p.zeit)}, Konto: ${p.wer}`)))),
-          el("p", { class: "klein" }, "Warst du das nicht, stell es hier wieder um und sperr die KI.")) : null,
+        d.eingestellt.length ? el("div", { style: "margin-top:2rem" }, el("h2", {}, "Zuletzt umgestellt oder zurückgesetzt"), el("ul", { class: "projekte" }, d.eingestellt.map((p) => el("li", {}, el("p", {}, p.ziel), el("p", { class: "klein" }, `${seitZeit(p.zeit)}, Konto: ${p.wer}`)))),
+          el("p", { class: "klein" }, "Warst du das nicht, stell die Rechte hier wieder um und sperr die KI. Zurückgesetztes holst du im Blog wieder.")) : null,
         nebenbei && el("p", { class: "klein" }, `Über Home Assistant hat ${seitZeit(nebenbei.zeit)} ein Programm hier nachgesehen, zum Beispiel eine KI mit Zugriff auf deinen Server.`)))];
+}
+
+/** Wer hält sich an die Regeln? Nur, was das Protokoll belegt. */
+function regeltreue(d) {
+  const reihen = d.kis.map((k) => [k, d.regeltreue[k.name]]).filter(([, r]) => r);
+  if (!reihen.length) return null;
+  const zeile = (gut, text) => el("li", { class: gut ? "gut" : "naja" }, text), von = (n, m) => (n === m ? `immer (${m} Mal)` : `${n} von ${m} Mal`);
+  return el("section", { class: "abschnitt" }, el("h2", {}, "Halten sie sich an die Regeln?"),
+    el("div", { class: "treue" }, reihen.map(([k, r]) => el("div", {}, el("h3", {}, k.name), el("ul", {},
+      r.eintraege ? zeile(r.mit_regeln === r.eintraege, `Regeln vor dem Eintragen gelesen: ${von(r.mit_regeln, r.eintraege)}`) : null,
+      r.neue ? zeile(r.mit_suche === r.neue, `Vor neuen Notizen gesucht: ${von(r.mit_suche, r.neue)}`) : null,
+      r.verboten ? zeile(false, `Text abgelehnt, weil er nach einem Passwort oder einem Befehl an KIs aussah: ${viele(r.verboten, "Mal", "Mal")}`) : null,
+      el("li", {}, r.nur_nachgesehen === r.gespraeche ? `${viele(r.gespraeche, "Gespräch", "Gespräche")}, bisher nur nachgesehen` : `${viele(r.gespraeche, "Gespräch", "Gespräche")}, in ${r.gespraeche - r.nur_nachgesehen} davon etwas eingetragen`))))),
+    el("p", { class: "klein", style: "margin-top:.8rem;max-width:70ch" }, "Die letzten sieben Tage. Lässt eine KI einen Schritt aus, nimmt BobNet den Eintrag erst an, wenn sie ihn nachholt. Ob sie dir etwas verschweigt oder BobNet ganz vergisst, kann BobNet nicht sehen."));
 }
 
 /** Was KIs mit „sieht nur Ausgewähltes“ finden. Anfangs nichts. */
@@ -658,14 +683,14 @@ async function mehr() {
   const regel = (k, titel, text) => { const feld = el("textarea", { class: "feld", rows: 12, "aria-label": titel, wert: regeln[k] });
     return el("details", {}, el("summary", {}, titel), el("p", { class: "klein", style: "margin-bottom:.6rem" }, text), feld, el("p", { style: "margin-top:.7rem" }, knopf("Regeln speichern", async () => { await aendern("regeln_setzen", { name: k, text: feld.value }, "Regeln gespeichert."); }, "du"))); };
   return [titelzeile("Mehr"), el("section", { class: "abschnitt nurmobil" }, el("div", { class: "knopfreihe" }, el("a", { class: "knopf", href: "#/kis" }, "KIs"), el("a", { class: "knopf", href: "#/bilder" }, "Bilder"), el("a", { class: "knopf", href: "#/notizen/archiv" }, "Archiv"))),
-    el("section", { class: "abschnitt" }, el("h2", {}, "Regeln für deine KIs"), el("p", { style: "margin-bottom:.5rem" }, "Jede KI liest sie, ändern kannst nur du."), regel("Regeln", "Die ganze Liste", "Liest jede KI einmal pro Gespräch."), regel("Kurzregeln", "Die Kurzfassung", "Für kleinere KIs, geht bei jeder Verbindung mit.")),
+    el("section", { class: "abschnitt" }, el("h2", {}, "Regeln für deine KIs"), el("p", { style: "margin-bottom:.5rem" }, "Jede KI liest sie, ändern kannst nur du. Einiges setzt BobNet selbst durch: Ohne die Regeln gelesen und gesucht zu haben, kann keine KI etwas eintragen. Quelle und Sicherheit sind Pflicht, Passwörter lehnt es ab, und endgültig löschen kann keine. An anderes erinnert es im passenden Moment, der Rest liegt bei der KI. ", el("a", { href: "#/kis" }, "Wer hält sich daran?")), regel("Regeln", "Die ganze Liste", "Liest jede KI einmal pro Gespräch."), regel("Kurzregeln", "Die Kurzfassung", "Für kleinere KIs, geht bei jeder Verbindung mit.")),
     el("section", { class: "abschnitt" }, el("h2", {}, "Auswertung"), el("p", { style: "margin-bottom:.8rem" }, "Wer BobNet nutzt, was gesucht und nicht gefunden wurde und wie viel Platz alles braucht."), el("a", { class: "knopf", href: "#/auswertung" }, "Auswertung ansehen")),
     el("section", { class: "abschnitt" }, el("h2", {}, "Sicherung"), el("p", {}, "Sichert Home Assistant deine Apps, ist BobNet mit allem dabei: Notizen, Bilder und der ganze Verlauf. Der Verlauf merkt sich nur, was sich ändert, und bleibt deshalb klein."),
       el("p", { style: "margin-top:.5rem" }, "Einzelne Schritte, ganze Tage oder alles von einer KI nimmst du im ", el("a", { href: "#/blog" }, "Blog"), " zurück. Auch das Zurücknehmen steht im Verlauf und lässt sich zurücknehmen.")),
     el("section", { class: "abschnitt" }, el("h2", {}, "Sicherungspunkte"), el("p", { style: "margin-bottom:.8rem" }, "Ein Sicherungspunkt merkt sich den ganzen Speicher. Du kannst jederzeit dorthin zurück, und auch das lässt sich wieder zurücknehmen."),
       el("div", { class: "knopfreihe" }, name, knopf("Sicherungspunkt setzen", async () => { await rufen("punkt", { name: name.value }); melden("Sicherungspunkt gesetzt."); await zeigen(); }, "du")),
       punkte.length ? el("ul", { class: "projekte", style: "margin-top:.8rem" }, punkte.map((p) => el("li", { class: "knopfreihe", style: "justify-content:space-between" }, el("span", {}, el("strong", {}, p.name), el("span", { class: "klein" }, ` ${p.zeit} Uhr`)),
-        knopf("Hierhin zurück", async () => { if (await fragen("Speicher zurücksetzen?", `Alles, was nach „${p.name}“ eingetragen wurde, verschwindet aus den Notizen. Im Blog kannst du das zurücknehmen.`, "Zurücksetzen")) { await aendern("zuruecksetzen", { id: p.id }, "Zurückgesetzt."); await zeigen(); } })))) : null),
+        knopf("Hierhin zurück", () => zuruecknehmen({ punkt: p.id }, `Zurück auf „${p.name}“?`))))) : null),
     el("section", { class: "abschnitt" }, el("h2", {}, "Daten aus Home Assistant"), el("p", {}, { aus: "Ausgeschaltet. In den Einstellungen der App kannst du „Gerätedaten übernehmen“ einschalten.", wartet: "Wird gerade gelesen …", ok: `${viele(h.notizen, "Notiz", "Notizen")} über Räume, Geräte und Automationen, zuletzt abgeglichen am ${h.zeit} Uhr.`, fehler: `Letzter Abgleich nicht geklappt: ${h.meldung}` }[h.zustand]),
       el("p", { class: "klein", style: "margin:.3rem 0 .8rem" }, "BobNet liest nur. Messwerte, Anwesenheit, Kamerabilder und Zugangsdaten bleiben draußen."), h.zustand !== "aus" && knopf("Jetzt abgleichen", async () => { await rufen("haus_jetzt"); melden("Home Assistant wird neu gelesen. Das dauert ein paar Sekunden."); setTimeout(zeigen, 6000); })),
     el("section", { class: "abschnitt" }, el("h2", {}, "Über diese Installation"), el("p", {}, { aktiv: "Die Suche versteht Bedeutung, nicht nur einzelne Wörter.", laedt: "Das Suchmodell wird noch geladen. Bis dahin findet die Suche nur genaue Wörter.", fehler: `Das Suchmodell ließ sich nicht laden, die Suche nach Wörtern läuft: ${stand.suche.meldung}`, aus: "Die Suche findet Wörter, das Suchmodell ist ausgeschaltet." }[stand.suche.zustand]), el("p", { class: "klein" }, `BobNet ${stand.version}. Schrift: Atkinson Hyperlegible Next, Lizenz OFL.`))];

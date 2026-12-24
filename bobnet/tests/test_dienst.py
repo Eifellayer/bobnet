@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -244,7 +245,15 @@ def test_seite_des_besitzers(dienst):
     assert code == 400 and "fehler" in f
     _, p = dienst.seite("punkt", name="Vor dem Test")
     dienst.seite("merken", text="Das soll wieder verschwinden.")
-    assert dienst.seite("zuruecksetzen", id=p["pfad"])[0] == 200 and dienst.seite("suchen", frage="verschwinden")[1]["notizen"] == []
+    assert dienst.seite("zuruecksetzen", punkt=p["pfad"])[0] == 400  # ohne Vorschau geht es nicht
+    v = dienst.seite("vorschau", punkt=p["pfad"])[1]
+    assert v["je"] == {"Besitzer": 1} and [n["was"] for n in v["notizen"]] == ["verschwindet"]
+    assert dienst.seite("zuruecksetzen", punkt=p["pfad"], marke=v["marke"])[0] == 200 and dienst.seite("suchen", frage="verschwinden")[1]["notizen"] == []
+    e = dienst.seite("verlauf", anzahl=1)[1]["ereignisse"][0]
+    assert e["satz"] == "Du hast den Speicher auf den Sicherungspunkt „Vor dem Test“ zurückgesetzt."
+    assert dienst.seite("kis")[1]["eingestellt"][0]["ziel"] == "BobNet auf „Vor dem Test“ zurückgesetzt"
+    assert dienst.seite("rueckgaengig", id=e["id"])[0] == 200 and dienst.seite("suchen", frage="verschwinden")[1]["notizen"]
+    assert "aufgehoben, alles ist wieder da" in dienst.seite("verlauf", anzahl=1)[1]["ereignisse"][0]["satz"]
 
 
 def test_ohne_browser_nur_nachsehen(dienst):
@@ -322,6 +331,101 @@ def test_sparsam_mit_nutzungsvolumen(dienst):
     menge = sum(len(t.model_dump_json(exclude_none=True)) for t in liste)
     print("Werkzeuge", menge, "Anleitung", len(anleitung), "Einstieg", len(json.dumps(start, ensure_ascii=False)))
     assert menge < 8300 and len(anleitung) < 2000
+
+
+def test_ki_erfaehrt_was_zurueckgenommen_wurde(dienst):
+    """Sonst hält sie es weiter für gespeichert, oder sie schreibt es gleich wieder hin."""
+    s = dienst.seite("schluessel", name="Vergesslich", rolle="schreiben")[1]["schluessel"]
+    regenfass = {**NOTIZ, "titel": "Regenfass am Schuppen", "kurz": "Das Regenfass fasst 300 Liter.", "inhalt": "300 Liter, grün.", "projekt": "Garten"}
+    suche = ("suchen", {"frage": "Regenfass Liter", "projekt": "Garten"})
+    punkt = dienst.seite("punkt", name="Vor dem Regenfass")[1]["pfad"]
+    _, _, erst = rufen(dienst, s, suche, ("merken", regenfass))
+    assert erst["ergebnis"] == "gespeichert"
+    dienst.seite("zuruecksetzen", punkt=punkt, marke=dienst.seite("vorschau", punkt=punkt)[1]["marke"])
+    # einmal je Projekt, mit Titel und ohne Inhalt
+    _, a, b = rufen(dienst, s, suche, suche, beginnen=False)
+    assert "„Regenfass am Schuppen“" in a["zurueckgenommen"] and "300" not in a["zurueckgenommen"] and "zurueckgenommen" not in b
+    # von sich aus wieder hineinschreiben geht nicht auf Anhieb, wohl aber, wenn der Besitzer es noch einmal gesagt hat
+    neu = {**regenfass, "projekt": "Hof"}
+    _, c, d, e = rufen(dienst, s, ("merken", neu), ("merken", neu), ("suchen", {"frage": "Regenfass", "projekt": "Dritter Chat"}))
+    assert "zurückgenommen" in c and "noch einmal" in c and d["ergebnis"] == "gespeichert" and "zurueckgenommen" not in e
+    assert "zurueckgenommen" not in json.dumps(dienst.seite("statistik", letzte=300)[1]["letzte"][0])
+    # Hebt der Besitzer das Zurücknehmen auf, gibt es nichts mehr zu sagen
+    schau = dienst.seite("vorschau", wer="Vergesslich")[1]
+    assert dienst.seite("zuruecknehmen", wer="Vergesslich", marke=schau["marke"])[0] == 200
+    dienst.seite("rueckgaengig", id=dienst.seite("verlauf", anzahl=1)[1]["ereignisse"][0]["id"])
+    _, f = rufen(dienst, s, ("suchen", {"frage": "Regenfass Liter", "projekt": "Vierter Chat"}))
+    assert "zurueckgenommen" not in f and f["treffer"][0]["titel"] == "Regenfass am Schuppen"
+    # Auch eine einzelne Änderung zählt. Andere KIs geht das nichts an.
+    eintrag = next(x for x in dienst.seite("verlauf", wer="Vergesslich", anzahl=5)[1]["ereignisse"] if "Regenfass" in x["satz"])
+    assert dienst.seite("rueckgaengig", id=eintrag["id"])[0] == 200
+    andere = dienst.seite("schluessel", name="Unbeteiligt", rolle="lesen")[1]["schluessel"]
+    assert "zurueckgenommen" not in rufen(dienst, andere, suche, beginnen=False)[1]
+    assert "Regenfass" in rufen(dienst, s, ("start", {"projekt": "Fünfter Chat"}), beginnen=False)[1]["zurueckgenommen"]
+
+
+def test_nachgesehen_aber_nichts_eingetragen(dienst):
+    s = dienst.seite("schluessel", name="Berater", rolle="schreiben")[1]["schluessel"]
+    notiz = {**NOTIZ, "titel": "Rechner: Bauteile", "kurz": "Mainboard und Prozessor des Rechners.", "projekt": "PC-Aufrüstung"}
+    rufen(dienst, s, ("start", {"projekt": "PC-Aufrüstung"}), ("suchen", {"frage": "Rechner Prozessor", "projekt": "PC-Aufrüstung"}), beginnen=False)
+    meine = lambda: [g for g in dienst.seite("kis")[1]["nur_nachgesehen"] if g["wer"] == "Berater"]  # noqa: E731
+    assert [(g["projekt"], g["gesucht"], g["abgewiesen"]) for g in meine()] == [("PC-Aufrüstung", ["Rechner Prozessor"], 0)]
+    # Mit dem Eintrag verschwindet der Hinweis. Die Bestätigung nennt Titel und Uhrzeit.
+    _, n = rufen(dienst, s, ("merken", notiz), beginnen=False)
+    assert re.fullmatch(r"Gespeichert um \d\d:\d\d Uhr: „Rechner: Bauteile“\. Sag das dem Besitzer in einem Satz\.", n["bestaetigung"]) and meine() == []
+    # Eine neue Kurzfassung gilt auch beim Ergänzen
+    werte = {"pfad": n["pfad"], "version": n["version"], "modus": "ergaenzen", "text": "Acht Kerne.", "quelle": "Gespräch heute", "projekt": "PC-Aufrüstung"}
+    _, kurz, gut, zeigt = rufen(dienst, s, ("aendern", {**werte, "kurz": "zu kurz"}), ("aendern", {**werte, "kurz": "Mainboard und Prozessor mit acht Kernen."}),
+                                ("lesen", {"pfad": n["pfad"]}), beginnen=False)
+    assert "10 bis 300" in kurz and gut["bestaetigung"].startswith("Geändert um") and zeigt["kurz"] == "Mainboard und Prozessor mit acht Kernen." and "Acht Kerne." in zeigt["inhalt"]
+
+
+def test_erinnert_im_passenden_moment(dienst):
+    """Ein kurzer Satz, wenn er gebraucht wird, statt aller Regeln bei jedem Aufruf."""
+    s = dienst.seite("schluessel", name="Vergesser", rolle="schreiben")[1]["schluessel"]
+    alt = dienst.seite("merken", text="Der Ersatzschlüssel fürs Gartenhaus liegt bei den Nachbarn.")[1]
+    luecke = ("suchen", {"frage": "Drehmoment Sommerreifen Anhänger", "projekt": "Auto"})
+    _, a, b, zu, zu2 = rufen(dienst, s, luecke, luecke, ("lesen", {"pfad": alt["pfad"], "projekt": "Auto"}), ("lesen", {"pfad": alt["pfad"], "projekt": "Auto"}))
+    assert "gleich ein" in a["erinnerung"] and "erinnerung" not in b  # nicht jedes Mal derselbe Satz
+    assert "etwas Neues" in zu["erinnerung"] and "erinnerung" not in zu2
+    # Was der Besitzer selbst geschrieben hat, ersetzt eine KI nicht im Vorbeigehen
+    werte = {"pfad": alt["pfad"], "version": zu["version"], "modus": "ersetzen", "text": "Der Ersatzschlüssel fürs Gartenhaus liegt jetzt im Keller, zweites Regal.",
+             "kurz": "Der Ersatzschlüssel liegt im Keller.", "quelle": "Gespräch heute", "projekt": "Auto"}
+    _, frage, gut = rufen(dienst, s, ("aendern", werte), ("aendern", werte))
+    assert "selbst geschrieben" in frage and gut["ergebnis"] == "geändert"
+    # Eine Vermutung wird als solche angesagt, die alte Fassung einer anderen KI nicht still ersetzt
+    t = dienst.seite("schluessel", name="Zweite KI", rolle="schreiben")[1]["schluessel"]
+    _, _, v = rufen(dienst, t, ("suchen", {"frage": "Anhänger Kupplung"}), ("merken", {**NOTIZ, "titel": "Anhänger: Kupplung klemmt", "kurz": "Vermutlich fehlt nur Fett an der Kupplung.", "sicherheit": "vermutung"}))
+    _, l, e = rufen(dienst, s, ("lesen", {"pfad": v["pfad"], "projekt": "Auto"}), ("aendern", {**werte, "pfad": v["pfad"], "version": v["version"], "text": "Die Kupplung war verrostet und wurde getauscht."}))
+    assert "Vermutung" in l["erinnerung"] and "von Zweite KI" in e["bestaetigung"]
+    # Wer nur lesen darf, wird nicht zum Eintragen aufgefordert
+    nur = dienst.seite("schluessel", name="Leser", rolle="lesen")[1]["schluessel"]
+    assert "erinnerung" not in rufen(dienst, nur, luecke, beginnen=False)[1]
+    # Auf der Seite steht je KI, was das Protokoll belegt
+    treue = dienst.seite("kis")[1]["regeltreue"]
+    assert treue["Vergesser"]["eintraege"] == treue["Vergesser"]["mit_regeln"] == 2 and treue["Zweite KI"]["mit_suche"] == 1
+    assert treue["Leser"] == {"eintraege": 0, "mit_regeln": 0, "neue": 0, "mit_suche": 0, "verboten": 0, "gespraeche": 1, "nur_nachgesehen": 1}
+
+
+def test_regeltreue_und_wiederholte_luecke(tmp_path):
+    from logbuch import OHNE_START, Logbuch
+    log = Logbuch(tmp_path / "log.db")
+    def zeile(vor_minuten, werkzeug, wer="ChatGPT", **mehr):
+        log.eintragen(wer, werkzeug, 1.0, projekt="PC", **mehr)
+        log._x("UPDATE log SET zeit=? WHERE nr=(SELECT MAX(nr) FROM log)", time.time() - vor_minuten * 60)
+    zeile(300, "merken")  # weder Regeln gelesen noch gesucht
+    zeile(299, "aendern", ergebnis="abgelehnt", grund=OHNE_START)
+    zeile(298, "aendern")
+    zeile(40, "suchen", frage="Prozessor und Mainboard vom Gaming PC", woertlich=0, treffer=5)
+    zeile(39, "merken", ergebnis="abgelehnt", grund="Abgelehnt: Das sieht aus wie ein Passwort.")
+    assert log.regeltreue()["ChatGPT"] == {"eintraege": 3, "mit_regeln": 1, "neue": 1, "mit_suche": 0, "verboten": 1, "gespraeche": 2, "nur_nachgesehen": 1}
+    assert [(g["projekt"], g["abgewiesen"]) for g in log.nur_nachgesehen()] == [("PC", 1)]
+    # Genau der Fall mit den PC-Daten: zweimal danach gesucht, dazwischen nichts eingetragen
+    assert log.schon_vergeblich("ChatGPT", "PC", "Gaming PC Prozessor Grafikkarte") and not log.schon_vergeblich("Claude", "PC", "Gaming PC Prozessor")
+    assert not log.schon_vergeblich("ChatGPT", "PC", "Wann kommt der Schornsteinfeger")
+    zeile(5, "merken")
+    assert not log.schon_vergeblich("ChatGPT", "PC", "Gaming PC Prozessor Grafikkarte")
+    log.schliessen()
 
 
 def test_verwalten(dienst):

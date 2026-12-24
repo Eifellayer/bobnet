@@ -19,6 +19,7 @@ WERKZEUGE_LESEN = ("start", "suchen", "lesen", "verwalten: liste", "verwalten: d
 ABLAUF = "Ablauf: "  # So beginnt der Grund, wenn eine KI einen Pflichtschritt ausgelassen hat.
 OHNE_START = f"{ABLAUF}ohne „start“"
 ATEMZUG_S = 1.5
+ZURUECK_S = 3 * 86400  # So lange erfährt eine KI, dass der Besitzer etwas von ihr zurückgenommen hat.
 AUSGELASSEN = {"ohne „start“": "Regeln und Einstieg nicht gelesen", "ohne Suche": "nicht nachgesehen, ob es das schon gibt"}
 ZEICHEN_JE_TOKEN = 3  # vorsichtige Schätzung für deutschen Text
 
@@ -42,6 +43,7 @@ class Logbuch:
             CREATE INDEX IF NOT EXISTS log_zeit ON log(zeit);
             CREATE TABLE IF NOT EXISTS tag(tag TEXT PRIMARY KEY, daten TEXT);
             CREATE TABLE IF NOT EXISTS abgehakt(frage TEXT PRIMARY KEY, zeit REAL);
+            CREATE TABLE IF NOT EXISTS zurueck(nr INTEGER PRIMARY KEY AUTOINCREMENT, zeit REAL, wer TEXT, titel TEXT, anlass TEXT, gesagt TEXT DEFAULT '[]');
         """)
         self.aufraeumen()
 
@@ -97,11 +99,105 @@ class Logbuch:
                     aus[frage.casefold()] = {"frage": frage, "wer": z["wer"], "projekt": z["projekt"], "zeit": z["zeit"]}
         return sorted(aus.values(), key=lambda x: -x["zeit"])
 
+    def schon_vergeblich(self, wer: str, projekt: str, frage: str) -> float | None:
+        """Hat diese KI heute schon einmal danach gesucht, nichts gefunden und seither nichts eingetragen? Dann wann."""
+        worte = lambda text: set(re.findall(r"\w{4,}", (text or "").casefold()))  # noqa: E731
+        jetzt, gesucht = time.time(), worte(frage)
+        for z in self._x("SELECT * FROM log WHERE zeit>=? AND wer=? AND ergebnis='ok' ORDER BY nr DESC LIMIT 300", jetzt - 86400, wer[:60]):
+            if z["werkzeug"] not in WERKZEUGE_LESEN and (not projekt or not z["projekt"] or z["projekt"] == projekt[:60]):
+                return None
+            gleich = gesucht & (davor := worte(z["frage"]))
+            if z["werkzeug"] == "suchen" and not z["woertlich"] and jetzt - z["zeit"] > 90 and gleich and len(gleich) * 2 >= min(len(gesucht), len(davor)):
+                return float(z["zeit"])
+        return None
+
+    def _gespraeche(self, tage: float) -> list[dict[str, Any]]:
+        """BobNet kennt keine Gespräche. Als eins gilt: dieselbe KI, dasselbe Projekt, keine Pause über zwei Stunden."""
+        offen: dict[tuple[str, str], dict[str, Any]] = {}
+        zuletzt: dict[str, tuple[float, str]] = {}
+        alle: list[dict[str, Any]] = []
+        for z in self._x("SELECT * FROM log WHERE zeit>=? AND wer!='Anschluss' ORDER BY nr", time.time() - tage * 86400):
+            zeit, projekt = zuletzt.get(z["wer"], (0.0, ""))
+            projekt = z["projekt"] or (projekt if z["zeit"] - zeit < 1800 else "")  # nicht jeder Aufruf nennt das Projekt
+            zuletzt[z["wer"]] = (z["zeit"], projekt)
+            g = offen.get((z["wer"], projekt))
+            if not g or z["zeit"] - g["zeit"] > 7200:
+                g = offen[(z["wer"], projekt)] = {"wer": z["wer"], "projekt": projekt, "gesucht": [], "geschrieben": 0, "abgewiesen": 0, "gelesen": 0}
+                alle.append(g)
+            g["zeit"] = z["zeit"]
+            if z["werkzeug"] not in WERKZEUGE_LESEN:
+                g["geschrieben" if z["ergebnis"] == "ok" else "abgewiesen"] += 1
+            elif z["werkzeug"] in ("suchen", "lesen"):
+                g["gelesen"] += 1
+                if z["frage"] and z["frage"] not in g["gesucht"]:
+                    g["gesucht"].append(z["frage"])
+        return [g for g in alle if g["gelesen"] or g["geschrieben"] or g["abgewiesen"]]
+
+    def nur_nachgesehen(self, tage: float = 3) -> list[dict[str, Any]]:
+        """Gespräche, in denen eine KI gelesen, aber nichts eingetragen hat. Oft ist das richtig so, der Besitzer soll es nur sehen können."""
+        return [{**g, "gesucht": g["gesucht"][:2]} for g in sorted(self._gespraeche(tage), key=lambda g: -g["zeit"]) if not g["geschrieben"]]
+
+    def regeltreue(self, tage: float = 7) -> dict[str, dict[str, int]]:
+        """Was das Protokoll wirklich belegt, je KI: Regeln gelesen vor dem Eintragen, gesucht vor neuen Notizen, Verbotenes versucht."""
+        aus: dict[str, Counter[str]] = defaultdict(Counter)
+        start: dict[str, float] = {}
+        suche: dict[str, float] = {}
+        jetzt = time.time()
+        for z in self._x("SELECT * FROM log WHERE zeit>=? AND wer!='Anschluss' ORDER BY nr", jetzt - (tage + 1) * 86400):
+            wer, ok, grund, zaehlt = z["wer"], z["ergebnis"] == "ok", z["grund"] or "", z["zeit"] >= jetzt - tage * 86400
+            c = aus[wer]
+            if z["werkzeug"] == "start" and ok:
+                start[wer] = z["zeit"]
+            elif z["werkzeug"] == "suchen" and ok:
+                suche[wer] = z["zeit"]
+            elif z["werkzeug"] not in WERKZEUGE_LESEN and zaehlt:
+                if ok or grund == OHNE_START:
+                    c["eintraege"] += 1
+                    c["mit_regeln"] += ok and z["zeit"] - start.get(wer, 0) < 86400
+                if z["werkzeug"] == "merken" and (ok or grund.startswith(f"{ABLAUF}ohne Suche")):
+                    c["neue"] += 1
+                    c["mit_suche"] += ok and "ohne Suche" not in grund and z["zeit"] - suche.get(wer, 0) < 10800
+                c["verboten"] += grund.startswith("Abgelehnt:")
+            if grund == OHNE_START:
+                start[wer] = z["zeit"]  # Die Absage enthält die Regeln
+        for g in self._gespraeche(tage):
+            aus[g["wer"]]["gespraeche"] += 1
+            aus[g["wer"]]["nur_nachgesehen"] += not g["geschrieben"]
+        felder = ("eintraege", "mit_regeln", "neue", "mit_suche", "verboten", "gespraeche", "nur_nachgesehen")
+        return {wer: {f: int(c[f]) for f in felder} for wer, c in aus.items() if any(c.values())}
+
     def abhaken(self, frage: str) -> None:
         self._x("INSERT OR REPLACE INTO abgehakt VALUES(?,?)", " ".join(frage.split())[:300], time.time())
 
+    # --- Zurückgenommenes: Die KI hält es sonst weiter für gespeichert ---------------------------
+
+    def zurueckgenommen(self, je: dict[str, list[str]], anlass: str, aufgehoben: str = "") -> None:
+        """„je“: Titel der zurückgenommenen Einträge für jede KI. „aufgehoben“: eine frühere Rücknahme, die damit nicht mehr gilt."""
+        with self._sperre:
+            if aufgehoben:
+                self._x("DELETE FROM zurueck WHERE anlass=?", aufgehoben)
+            for wer, titel in je.items():
+                for t in titel[:200]:
+                    self._x("INSERT INTO zurueck(zeit,wer,titel,anlass) VALUES(?,?,?,?)", time.time(), wer[:60], t[:200], anlass)
+
+    def noch_zu_sagen(self, wer: str, projekt: str) -> list[str]:
+        """Was dieser KI in diesem Projekt noch niemand gesagt hat. In höchstens fünf Projekten, damit es nicht ewig nachhallt."""
+        zeilen = self._x("SELECT titel, gesagt FROM zurueck WHERE wer=? AND zeit>? ORDER BY nr DESC", wer[:60], time.time() - ZURUECK_S)
+        return list(dict.fromkeys(z["titel"] for z in zeilen if projekt.casefold() not in (g := json.loads(z["gesagt"])) and len(g) < 5))
+
+    def gesagt(self, wer: str, projekt: str) -> None:
+        with self._sperre:
+            for z in self._x("SELECT nr, gesagt FROM zurueck WHERE wer=?", wer[:60]):
+                if projekt.casefold() not in (g := json.loads(z["gesagt"])):
+                    self._x("UPDATE zurueck SET gesagt=? WHERE nr=?", json.dumps([*g, projekt.casefold()], ensure_ascii=False), z["nr"])
+
+    def wieder_da(self, wer: str, titel: str) -> None:
+        """Die KI hat es neu eingetragen, weil der Besitzer es ihr noch einmal gesagt hat."""
+        self._x("DELETE FROM zurueck WHERE wer=? AND titel=?", wer[:60], titel[:200])
+
     def aufraeumen(self) -> None:
         jetzt = time.time()
+        self._x("DELETE FROM zurueck WHERE zeit < ?", jetzt - ZURUECK_S)
         self._x("DELETE FROM abgehakt WHERE zeit < ?", jetzt - self.suchtexte_tage * 86400)
         self._x("UPDATE log SET frage='' WHERE frage!='' AND zeit < ?", jetzt - self.suchtexte_tage * 86400)
         self._x("DELETE FROM log WHERE zeit < ? OR nr <= (SELECT MAX(nr) FROM log) - ?", jetzt - self.log_tage * 86400, GRENZE)
