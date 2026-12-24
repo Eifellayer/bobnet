@@ -80,6 +80,7 @@ ALTE_REGELN = {
     "b5de3ad3b3d4b6f7a1cba7e6537e266ff158f7355721ded159e067bb46f955b4",
     "ad9531690746ea0c1eee1f169a9a318b1c60cc9fda6f06da112a809c72f9fcfe",
     "a07c851de2ba19fe9766ac3c09fa59354b09b8999b653aac1500babdc00f38dc",
+    "f72503ad80bf9ec0cd7aa1c990ce4fdeae7fdbc054ab820103dbbdcc1758fa75",
 }
 
 

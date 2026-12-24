@@ -4,6 +4,7 @@
 
 - Ergänzen klappt jetzt auch, wenn eine andere KI die Notiz gerade geändert hat. Doppeltes wird erkannt und nicht noch einmal angehängt.
 - Jede Absage beginnt mit „NICHT gespeichert“. Versucht es die KI danach nicht noch einmal, erinnert BobNet sie beim nächsten Suchen oder Lesen daran.
+- Klarere Aufforderung mit Beispielen: Nennt der Besitzer nebenbei ein Gerät, eine Vorliebe oder eine Entscheidung, soll die KI sofort nachsehen und Fehlendes eintragen.
 
 ## 0.2.5
 

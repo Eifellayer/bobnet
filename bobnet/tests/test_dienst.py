@@ -330,7 +330,7 @@ def test_sparsam_mit_nutzungsvolumen(dienst):
     anleitung = KURZANLEITUNG + (APP / "vorlagen" / "Kurzregeln.md").read_text()
     menge = sum(len(t.model_dump_json(exclude_none=True)) for t in liste)
     print("Werkzeuge", menge, "Anleitung", len(anleitung), "Einstieg", len(json.dumps(start, ensure_ascii=False)))
-    assert menge < 8300 and len(anleitung) < 2000
+    assert menge < 8450 and len(anleitung) < 2000
 
 
 def test_ki_erfaehrt_was_zurueckgenommen_wurde(dienst):
@@ -387,7 +387,7 @@ def test_erinnert_im_passenden_moment(dienst):
     luecke = ("suchen", {"frage": "Drehmoment Sommerreifen Anhänger", "projekt": "Auto"})
     _, a, b, zu, zu2 = rufen(dienst, s, luecke, luecke, ("lesen", {"pfad": alt["pfad"], "projekt": "Auto"}), ("lesen", {"pfad": alt["pfad"], "projekt": "Auto"}))
     assert "gleich ein" in a["erinnerung"] and "erinnerung" not in b  # nicht jedes Mal derselbe Satz
-    assert "etwas Neues" in zu["erinnerung"] and "erinnerung" not in zu2
+    assert "hier fehlt" in zu["erinnerung"] and "erinnerung" not in zu2
     # Was der Besitzer selbst geschrieben hat, ersetzt eine KI nicht im Vorbeigehen
     werte = {"pfad": alt["pfad"], "version": zu["version"], "modus": "ersetzen", "text": "Der Ersatzschlüssel fürs Gartenhaus liegt jetzt im Keller, zweites Regal.",
              "kurz": "Der Ersatzschlüssel liegt im Keller.", "quelle": "Gespräch heute", "projekt": "Auto"}
