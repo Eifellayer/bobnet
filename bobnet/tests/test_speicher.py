@@ -64,7 +64,7 @@ def test_geheimes_und_verstecktes(sp, text, was):
 @pytest.mark.parametrize("text", [
     "Passwort steht im Passwortmanager unter Heizung.", "Das WLAN heißt Zuhause, Kanal 11, Adresse 10.0.0.1.",
     "Die Katzenklappe nutzt Pin 17 am ESP32.", "Bestellnummer 304-1234567-1234567 vom 12.12.2026", "Emoji 👨‍👩‍👧 ist erlaubt",
-    "Token: erneuert sich stündlich von selbst", "Zigbee 0x00158d0001a2b3c4, Firmware 2026.12.3",
+    "Token: erneuert sich stündlich von selbst", "Blutdruck 135/85 am 24.12.2026, nimmt morgens 5 mg Ramipril, allergisch gegen Penicillin", "Zigbee 0x00158d0001a2b3c4, Firmware 2026.12.3",
 ])
 def test_harmloses_bleibt(text):
     assert pruefung.geheimnis(text) is None and pruefung.verstecktes(text) is None and not pruefung.verdaechtig(text)

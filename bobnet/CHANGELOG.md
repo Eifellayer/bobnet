@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.2.12
+
+- Ob Gesundheitsdaten in BobNet dürfen, entscheiden allein deine Regeln unter **Mehr**. Die festen Texte für die KIs verbieten sie nicht mehr. Passwörter, PINs und Bankdaten bleiben verboten.
+
 ## 0.2.11
 
 - Zitate aus 0.2.9 verschwinden endgültig: BobNet löscht sie beim Start einmalig auch aus dem Verlauf, den Sicherungspunkten und dem Suchindex. Alle Notizen und Schritte bleiben, mit denselben Zeiten und Namen.

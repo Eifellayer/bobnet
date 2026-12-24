@@ -5,7 +5,7 @@ Ein gemeinsames Gedächtnis für deine KIs. Alles liegt als Textdatei auf deinem
 ## Loslegen
 
 1. Starte die App und öffne **BobNet** in der Seitenleiste.
-2. Lies unter **Mehr** die Regeln für deine KIs und ändere, was dir nicht passt.
+2. Lies unter **Mehr** die Regeln für deine KIs und ändere, was dir nicht passt. Updates überschreiben deine Änderungen nicht. Gesundheitsdaten sind anfangs verboten, das kannst du dort in beiden Fassungen ändern.
 3. Verbinde unter **KIs** Claude und ChatGPT.
 
 Beim ersten Start lädt die App ein Suchmodell von Hugging Face herunter. Bis es da ist, findet die Suche nur genaue Wörter. Danach arbeitet die Suche ganz auf deinem Gerät.

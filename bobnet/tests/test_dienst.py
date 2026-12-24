@@ -328,6 +328,8 @@ def test_sparsam_mit_nutzungsvolumen(dienst):
             return await c.list_tools()
     liste = asyncio.run(werkzeuge())
     anleitung = KURZANLEITUNG + (APP / "vorlagen" / "Kurzregeln.md").read_text()
+    # Was der Besitzer in seinen Regeln erlaubt, darf ein fester Werkzeugtext nicht wieder verbieten.
+    assert not any("Gesundheit" in (t.description or "") for t in liste) and any("Passwörter" in (t.description or "") for t in liste)
     menge = sum(len(t.model_dump_json(exclude_none=True)) for t in liste)
     print("Werkzeuge", menge, "Anleitung", len(anleitung), "Einstieg", len(json.dumps(start, ensure_ascii=False)))
     assert menge < 9200 and len(anleitung) < 2000

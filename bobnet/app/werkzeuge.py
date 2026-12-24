@@ -410,7 +410,7 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
     ) -> dict[str, Any]:
         """Sofort eintragen, wenn der Besitzer ein eigenes Gerät, ein Tier, eine Vorliebe, eine Entscheidung oder anderes Dauerhaftes nennt (remember),
         auch nebenbei und ohne Aufforderung. Legt eine neue Notiz an, vorher suchen. Zeigt der Besitzer ein Bild, schreib dessen nützlichen Inhalt auf.
-        Keine Zwischenstände, Messwerte, Passwörter, PINs, Gesundheits- oder Bankdaten."""
+        Keine Zwischenstände, flüchtigen Messwerte, Passwörter, PINs oder Bankdaten."""
         zugang = ich()
 
         def arbeit() -> dict[str, Any]:
@@ -478,7 +478,7 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
         pfad: Pfad, was: Annotated[str, Field(description="was zu sehen ist, wichtiger Text wörtlich")], projekt: Projekt = "", bild: ChatBild = None,
     ) -> dict[str, Any]:
         """Hängt ein Bild, z. B. einen Screenshot, an eine vorhandene Notiz. Ohne „bild“ kommt eine Einmal-Adresse zum Hochladen
-        per Befehlszeile. Keine Bilder mit Passwörtern, Ausweisen, Bank- oder Gesundheitsdaten."""
+        per Befehlszeile. Keine Bilder mit Passwörtern, Ausweisen oder Bankdaten."""
         zugang = ich()
 
         def arbeit() -> dict[str, Any]:
