@@ -203,7 +203,9 @@ def test_discovery_kompatibilitaet(dienst):
         assert pfad.status_code == wurzel.status_code == 200
         assert pfad.json() == wurzel.json()
         assert wurzel.json()["resource"] == dienst.mcp
-        assert c.get(dienst.mcp).status_code in (401, 405)
+        get = c.get(dienst.mcp)
+        assert get.status_code == 401 and get.content == b""
+        assert get.headers["www-authenticate"] == post.headers["www-authenticate"]
         assert c.get(dienst.basis + "/api/kis").status_code in (401, 404, 405)
 
 

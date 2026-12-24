@@ -32,15 +32,15 @@ class OAuthEntdeckung:
         methode, pfad = scope["method"], scope["path"]
         hat_anmeldung = any(k.lower() == b"authorization" for k, _ in scope["headers"])
 
-        # Einige Clients entdecken OAuth per HEAD statt per POST. Diese Antwort
+        # Einige Clients entdecken OAuth per HEAD/GET statt per POST. Diese Antwort
         # enthält keine Daten und gewährt keinen Zugriff, auch nicht ohne Code.
-        if methode == "HEAD" and pfad == MCP and not hat_anmeldung:
+        if methode in ("HEAD", "GET") and pfad == MCP and not hat_anmeldung:
             metadaten = self.adresse + RESSOURCE + MCP
             await Response(status_code=401, headers={
                 "WWW-Authenticate": f'Bearer scope="{self.umfang}", resource_metadata="{metadaten}"',
                 "Cache-Control": "no-store",
             })(scope, receive, send)
-            log.info("OAuth-Erkennung: HEAD /mcp -> 401")
+            log.info("OAuth-Erkennung: %s /mcp -> 401", methode)
             return
 
         # Manche Clients suchen am Ursprung statt am Pfad der Ressource.

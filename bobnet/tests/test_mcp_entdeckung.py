@@ -41,6 +41,13 @@ class TestEntdeckung(unittest.IsolatedAsyncioTestCase):
                          f'Bearer scope="gedaechtnis", resource_metadata="{ADRESSE}{WURZEL}/mcp"')
         self.assertEqual(self.aufrufe, [])
 
+    async def test_get_ohne_zugriff(self):
+        r = await self.client.get("/mcp")
+        self.assertEqual(r.status_code, 401)
+        self.assertEqual(r.headers["www-authenticate"], (await self.client.head("/mcp")).headers["www-authenticate"])
+        self.assertEqual(r.content, b"")
+        self.assertEqual(self.aufrufe, [])
+
     async def test_wurzel_verwendet_original_metadaten(self):
         a = await self.client.get(WURZEL)
         b = await self.client.get(WURZEL + "/mcp")
@@ -51,7 +58,7 @@ class TestEntdeckung(unittest.IsolatedAsyncioTestCase):
     async def test_bestehende_anmeldung_bleibt_beim_provider(self):
         r = await self.client.post("/mcp", json={"method": "tools/list"})
         self.assertEqual(r.status_code, 401)
-        self.assertEqual((await self.client.get("/mcp")).status_code, 405)
+        self.assertEqual((await self.client.get("/mcp", headers={"Authorization": "Bearer fake"})).status_code, 405)
         self.assertEqual((await self.client.head("/mcp", headers={"Authorization": "Bearer fake"})).status_code, 405)
         self.assertEqual([x[:2] for x in self.aufrufe], [("POST", "/mcp"), ("GET", "/mcp"), ("HEAD", "/mcp")])
 

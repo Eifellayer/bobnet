@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.1.6
+
+- Unauthentifizierte GET-Vorprüfungen auf /mcp erhalten ebenso wie HEAD/POST die OAuth-Challenge; authentifizierte GET-Anfragen bleiben beim MCP-Transport.
+- Zusätzlicher Test der GET-Erkennung. Keine neue Anbieterfreigabe.
+
 ## 0.1.5
 
 - OAuth-Erkennung für KIs mit HEAD-Vorprüfung und zusätzlichem Resource-Metadatenpfad; die eigentliche Anmeldung und die Rechte bleiben unverändert.

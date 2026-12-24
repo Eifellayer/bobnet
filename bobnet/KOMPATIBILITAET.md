@@ -15,7 +15,7 @@ BobNet nutzt einen gemeinsamen Streamable-HTTP-MCP-Endpunkt mit OAuth, dynamisch
 
 ## Discovery-Korrektur
 
-Die bisherige App unterstützt POST /mcp mit erfolgreicher OAuth-Discovery (401 plus WWW-Authenticate) und die pfadspezifische Resource-Metadata. Die zusätzliche HEAD-Vorprüfung liefert nun eine entsprechende OAuth-Challenge. Der Root-Metadatenpfad liefert exakt dieselbe Antwort wie der pfadspezifische Pfad. Beide Änderungen sind rein öffentliche Metadaten; POST /mcp und die Zugriffskontrollen sind unverändert. Ein authentifizierter HEAD und ein optionaler GET-Stream bleiben beim bestehenden MCP-Transport. Ohne öffentliche Adresse bleiben beide neuen Discovery-Funktionen deaktiviert.
+Die ursprüngliche App unterstützt POST /mcp mit erfolgreicher OAuth-Discovery (401 plus WWW-Authenticate) und die pfadspezifische Resource-Metadata. Zusätzliche HEAD- und GET-Vorprüfungen ohne Authorization-Header liefern nun dieselbe OAuth-Challenge. Der Root-Metadatenpfad liefert exakt dieselbe Antwort wie der pfadspezifische Pfad. Beide Änderungen sind rein öffentliche Metadaten; POST /mcp und die Zugriffskontrollen sind unverändert. Authentifizierte HEAD-/GET-Anfragen bleiben beim bestehenden MCP-Transport. Ohne öffentliche Adresse bleiben die neuen Discovery-Funktionen deaktiviert.
 
 Für eine vollständige Prüfung je Anbieter eignen sich die Server-Protokolle der Discovery, ein einmaliger Kopplungscode mit Leserecht, die Werkzeugliste, eine harmlose Leseanfrage und anschließend der Test der Sperrung. Unbekannte Callback-Hosts bleiben geschlossen. Ein funktionierender OAuth-Test im lokalen Testdienst ist kein Nachweis, dass ein Anbieter mit einer eigenen URL-Vorprüfung im Web tatsächlich funktioniert.
 
