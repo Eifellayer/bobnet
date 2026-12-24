@@ -20,10 +20,11 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 import einstellungen
 from einstellungen import DATEN, LAUF, PORT_MCP, PORT_SEITE, VERSION
 from logbuch import Logbuch
+from mcp_entdeckung import OAuthEntdeckung
 from seite import seite_bauen
 from speicher import HAUS, Speicher
 from werkzeuge import bauen
-from zugang import NurSchluessel, Tor, Zugaenge, dienstname
+from zugang import NurSchluessel, Tor, UMFANG, Zugaenge, dienstname
 
 log = logging.getLogger("main")
 
@@ -120,7 +121,7 @@ def mcp_app(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adresse: s
                                 400 if fehler else 200, headers=KOPF)
 
     app = mcp.http_app(path="/mcp", stateless_http=True, json_response=True, host_origin_protection=False)
-    return Waechter(app, zugaenge)
+    return Waechter(OAuthEntdeckung(app, adresse, UMFANG), zugaenge)
 
 
 async def haus_beobachten(speicher: Speicher, zugaenge: Zugaenge) -> None:
@@ -208,3 +209,4 @@ if __name__ == "__main__":
         logging.getLogger(laut).setLevel(logging.WARNING)
     Path("/tmp").mkdir(exist_ok=True)
     asyncio.run(laufen())
+

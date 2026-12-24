@@ -264,6 +264,10 @@ def dienstname(client: OAuthClientInformationFull) -> str:
         return "Claude"
     if "chatgpt.com" in rechner:
         return "ChatGPT"
+    if any(urlparse(str(u)).hostname == "oauth-redirect.googleusercontent.com"
+           and urlparse(str(u)).path.startswith("/r/user_bound_custom-mcp-")
+           for u in client.redirect_uris or []):
+        return "Gemini"
     return " ".join((client.client_name or "Programm im Heimnetz").split())[:40]
 
 
@@ -365,3 +369,4 @@ class Tor(OAuthProvider):
     async def revoke_token(self, token: AccessToken | RefreshToken) -> None:
         if not token.token.startswith("kig_"):
             self.zugaenge.token_auslaufen(token.token, 0)
+

@@ -35,7 +35,8 @@ def dienst(tmp_path_factory):
     for o in ("data", "config", "lauf/app", "lauf/haus"):
         (wurzel / o).mkdir(parents=True)
     (wurzel / "data" / "options.json").write_text(json.dumps({
-        "suchmodell": "aus", "oeffentliche_adresse": f"http://127.0.0.1:{pm}", "haus_uebernehmen": True, "besitzer": ""}))
+        "suchmodell": "aus", "oeffentliche_adresse": f"http://127.0.0.1:{pm}", "haus_uebernehmen": True, "besitzer": "",
+        "erlaubte_dienste": ["claude.ai", "claude.com", "chatgpt.com", "localhost", "127.0.0.1", "oauth-redirect.googleusercontent.com"]}))
     env = {**{k: v for k, v in os.environ.items() if k in ("PATH", "LANG")}, "KI_DATEN": str(wurzel / "data"), "KI_KONFIG": str(wurzel / "config"),
            "KI_LAUF": str(wurzel / "lauf"), "KI_PORT_MCP": str(pm), "KI_PORT_SEITE": str(ps), "KI_INGRESS_VON": "127.0.0.1"}
     protokoll = (wurzel / "aus.log").open("w")
@@ -190,6 +191,38 @@ def test_anmeldung_mit_kopplungscode(dienst):
     assert "Fremder Dienst (meta.ai)" in fremde
 
 
+def test_discovery_kompatibilitaet(dienst):
+    with httpx.Client(trust_env=False) as c:
+        head = c.head(dienst.mcp)
+        post = c.post(dienst.mcp, json={})
+        assert head.status_code == post.status_code == 401
+        assert head.headers["www-authenticate"] == post.headers["www-authenticate"]
+        assert head.content == b""
+        pfad = c.get(dienst.basis + "/.well-known/oauth-protected-resource/mcp")
+        wurzel = c.get(dienst.basis + "/.well-known/oauth-protected-resource")
+        assert pfad.status_code == wurzel.status_code == 200
+        assert pfad.json() == wurzel.json()
+        assert wurzel.json()["resource"] == dienst.mcp
+        assert c.get(dienst.mcp).status_code in (401, 405)
+        assert c.get(dienst.basis + "/api/kis").status_code in (401, 404, 405)
+
+
+@pytest.mark.parametrize("name,rueckweg", [
+    ("ChatGPT", "https://chatgpt.com/connector/oauth/test"),
+    ("Gemini", "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-test"),
+])
+def test_weitere_dienste_mit_kopplungscode(dienst, name, rueckweg):
+    code = dienst.seite("code", rolle="lesen")[1]["code"]
+    token, _, _ = anmelden(dienst, rueckweg, code, name)
+    assert token.status_code == 200
+    assert rufen(dienst, token.json()["access_token"])[0] == ["lesen", "start", "suchen"]
+    ki = next(k for k in dienst.seite("kis")[1]["kis"] if k["name"] == name and k["art"] == "oauth")
+    assert ki["rolle"] == "lesen"
+    dienst.seite("ki_entfernen", id=ki["id"])
+    with pytest.raises(Exception):
+        rufen(dienst, token.json()["access_token"])
+
+
 def test_seite_des_besitzers(dienst):
     url = f"http://127.0.0.1:{dienst.ps}/api/"
     assert httpx.post(url + "ueberblick", json={}, trust_env=False).status_code == 403  # fremde Webseite ohne eigenen Kopf
@@ -300,3 +333,4 @@ def test_verwalten(dienst):
     neu = rufen(dienst, s, ("merken", {**NOTIZ, "titel": "Fritzbox 7590 im Flur", "kurz": "Fritzbox 7590 auf dem Schrank im Flur.", "ersetzt": [a["pfad"], b["pfad"]]}),
                 ("aendern", {"pfad": "03-Wissen/fritzbox-7590-im-flur.md", "version": "x", "modus": "ergaenzen", "text": "Neu", "quelle": "Gespräch"}))
     assert neu[1]["ergebnis"] == "gespeichert" and "inzwischen geändert" in neu[2]
+
