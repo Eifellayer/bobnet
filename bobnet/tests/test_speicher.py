@@ -648,6 +648,13 @@ def test_nur_technik(sp):
     assert "02-Profil" not in str(f.value) and "nicht sehen darf" in str(f.value)
 
 
+def test_aendernde_verben(sp):
+    merken(sp, titel="Essen: Vorlieben und Marken", kurz="Was auf den Tisch kommt.", inhalt="Nudeln gehen immer.")
+    merken(sp, titel="Termine verlängern", kurz="Verlängert die Termine jede Woche.", inhalt="Läuft sonntags.")
+    treffer = sp.finden("Was isst man hier gern?")
+    assert [(t.notiz.titel, t.woertlich) for t in treffer][0] == ("Essen: Vorlieben und Marken", True) and not any(t.woertlich for t in treffer[1:])
+
+
 def test_verbleib_und_projektname(sp):
     a, _ = merken(sp, titel="Fritzbox im Flur", projekt="Smart Home")
     neu, _ = merken(sp, titel="Fritzbox: alles zusammen", projekt="smart-home", ersetzt=[a.pfad])

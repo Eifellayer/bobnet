@@ -37,8 +37,8 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 log = logging.getLogger("zugang")
 
 ROLLEN = {"lesen": "nur lesen", "eingang": "schreibt in den Eingang", "schreiben": "lesen und schreiben"}
-# „technik“ zeigt nur Geräte, Lösungen, Wissen und das Haus. Alles, was etwas über den Besitzer verrät, bleibt unsichtbar.
-BEREICHE = {"alles": "sieht alles", "technik": "sieht nur Technik"}
+# „technik“ zeigt Geräte, Lösungen, Wissen und das Haus, und davon nur die Gruppen, die der Besitzer freigegeben hat.
+BEREICHE = {"alles": "sieht alles", "technik": "sieht nur Ausgewähltes"}
 UMFANG = "gedaechtnis"
 ZUGRIFF_S = 3600
 ERNEUERN_S = 90 * 86400
@@ -88,6 +88,7 @@ class Zugaenge:
             CREATE TABLE IF NOT EXISTS token(hash TEXT PRIMARY KEY, zugang TEXT, client_id TEXT, typ TEXT, ablauf REAL);
             CREATE TABLE IF NOT EXISTS protokoll(nr INTEGER PRIMARY KEY AUTOINCREMENT, zeit REAL, zugang TEXT,
                 wer TEXT, aktion TEXT, ziel TEXT, ergebnis TEXT, anzahl INTEGER DEFAULT 1);
+            CREATE TABLE IF NOT EXISTS freigabe(gruppe TEXT PRIMARY KEY);
         """)
         if "bereich" not in {z["name"] for z in self._x("PRAGMA table_info(zugang)")}:
             self._x("ALTER TABLE zugang ADD COLUMN bereich TEXT DEFAULT 'alles'")
@@ -138,6 +139,13 @@ class Zugaenge:
         if bereich not in BEREICHE:
             raise ValueError("Unbekannter Bereich.")
         self._x("UPDATE zugang SET bereich=? WHERE id=?", bereich, kennung)
+
+    def freigaben(self) -> set[str]:
+        """Die Gruppen von Notizen, die KIs mit „sieht nur Ausgewähltes“ sehen dürfen. Anfangs keine."""
+        return {z["gruppe"] for z in self._x("SELECT gruppe FROM freigabe")}
+
+    def freigeben(self, gruppe: str, ja: bool) -> None:
+        self._x("INSERT OR IGNORE INTO freigabe VALUES(?)" if ja else "DELETE FROM freigabe WHERE gruppe=?", gruppe[:120])
 
     def sperren(self, kennung: str, gesperrt: bool) -> None:
         self._x("UPDATE zugang SET gesperrt=? WHERE id=?", int(gesperrt), kennung)

@@ -32,7 +32,7 @@ Programme im Heimnetz, zum Beispiel Claude Code, verbindest du mit einem Schlüs
 Dazu wählst du, was eine KI sieht:
 
 - **Sieht alles.**
-- **Sieht nur Technik:** Geräte, gelöste Probleme, Wissen, Versionen und dein Haus. Vorlieben, Projekte, Termine, Entscheidungen und deine eigenen Einträge findet sie nicht. Einzelne Notizen verbirgst du mit **Vor fremden KIs verbergen**.
+- **Sieht nur Ausgewähltes:** Auf der Seite **KIs** hakst du an, welche Projekte und welche Teile deines Hauses sie sehen darf. Anfangs ist das nichts. Auch dann bekommt sie nur Geräte, gelöste Probleme, Wissen und Versionen, nie Vorlieben, Projektstände, Termine, Entscheidungen oder deine eigenen Einträge. Einzelne Notizen nimmst du mit **Vor fremden KIs verbergen** heraus.
 
 Willst du eine andere KI ausprobieren, trag ihren Dienst in den Einstellungen unter **Erlaubte Dienste** ein. Hake auf der Seite **KIs** „Es ist eine andere KI“ an und wähle, was sie darf und sieht. Eine neue KI darf höchstens 40 Mal pro Stunde schreiben, Claude und ChatGPT 300 Mal.
 

@@ -201,10 +201,14 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
                     zeilen.append({"neu": z[0] == "+", "text": z[1:]})
         return {"zeilen": zeilen[:200]}
 
+    def gruppen() -> list[dict]:
+        frei, zahl = zugaenge.freigaben(), Counter(speicher.gruppe(n) for n in speicher.alle(*SUCHBAR) if speicher.technisch(n))
+        return [{"id": g, "anzahl": zahl[g], "frei": g in frei} for g in sorted(zahl.keys() | frei, key=lambda g: (g.startswith("haus:"), falten(g)))]
+
     def kis(_: dict) -> dict:
         return {"kis": [vars(z) for z in zugaenge.alle()], "protokoll": zugaenge.protokoll(80), "adresse": adresse,
-                "port": PORT_MCP, "netz": netz(), "rollen": ROLLEN, "bereiche": BEREICHE,
-                "technik": sum(map(speicher.technisch, speicher.alle(*SUCHBAR))), "spuren": dict(sum((Counter(t["je"]) for t in speicher.tage()), Counter()))}
+                "port": PORT_MCP, "netz": netz(), "rollen": ROLLEN, "bereiche": BEREICHE, "gruppen": gruppen(),
+                "spuren": dict(sum((Counter(t["je"]) for t in speicher.tage()), Counter()))}
 
     def bilder(_: dict) -> dict:
         return {"bilder": [{**b, "pfad": n.pfad, "titel": n.titel} for n, b in speicher.alle_bilder()[:600]],
@@ -272,6 +276,7 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
         "regeln_setzen": tun(lambda d: speicher.regeln_setzen(str(d["name"]), str(d["text"]))),
         "code": code, "schluessel": schluessel, "statistik": statistik, "haus_jetzt": tun(haus_jetzt),
         "ki_recht": tun(lambda d: zugaenge.rolle_setzen(str(d["id"]), str(d["rolle"]))),
+        "freigeben": tun(lambda d: zugaenge.freigeben(str(d["gruppe"]), bool(d["ja"]))),
         "ki_bereich": tun(lambda d: zugaenge.bereich_setzen(str(d["id"]), str(d["bereich"]))),
         "ki_sperren": tun(lambda d: zugaenge.sperren(str(d["id"]), bool(d["gesperrt"]))),
         "ki_entfernen": tun(lambda d: zugaenge.entfernen(str(d["id"]))),

@@ -11,7 +11,7 @@ const ART_EINZELN = {
   projekt: "Projekt", termin: "Termin", entscheidung: "Entscheidung", haus: "Aus Home Assistant",
 };
 const RECHTE = { lesen: "darf nur lesen", eingang: "darf vorschlagen, du gibst frei", schreiben: "darf lesen und schreiben" };
-const BEREICHE = { alles: "sieht alles", technik: "sieht nur Technik" };
+const BEREICHE = { alles: "sieht alles", technik: "sieht nur Ausgewähltes" };
 const SVGNS = "http://www.w3.org/2000/svg";
 const inhalt = document.getElementById("inhalt");
 let stand = null;
@@ -497,7 +497,7 @@ async function notiz(pfad, ansicht = "lesen") {
     n.sicherheit === "vermutung" && ["Wie sicher?", "Nur eine Vermutung"], n.zustand.startsWith("veraltet") && ["Achtung", "Könnte veraltet sein. Bitte kurz prüfen."], archiviert && ["Im Archiv, weil", n.archiv_grund],
     n.ablauf && ["Gilt bis", schoen(n.ablauf)],
     !haus && !eingang && ["Bleibt", n.verfaellt ? `${archiviert ? "im Archiv bis" : n.art === "termin" ? "bis" : "bis"} ${schoen(n.verfaellt)}${n.art === "termin" ? "" : ", länger, wenn es jemand öffnet"}` : `für immer${n.langzeit_grund ? `. ${gross(n.langzeit_grund)}` : ""}`],
-    n.vertraulich && ["Verborgen", "Fremde KIs, die nur Technik sehen dürfen, finden diese Notiz nicht."],
+    n.vertraulich && ["Verborgen", "KIs, die nur Ausgewähltes sehen, finden diese Notiz nicht."],
     n.nutzung.anzahl > 0 && ["Geöffnet", n.nutzung.anzahl === 1 ? "einmal" : `${n.nutzung.anzahl} Mal`]].filter(Boolean);
   const verweis = (titel, liste) => (liste.length ? el("section", {}, el("h3", {}, titel), el("ul", {}, liste.map((v) => el("li", {}, el("a", { href: wegZu(v.pfad) }, v.titel))))) : null);
   const zusatz = el("div");
@@ -553,9 +553,19 @@ async function kis() {
         el("select", { class: "feld", style: "width:auto", "aria-label": `Was darf ${k.name}?`, onchange: (e) => nochmal("ki_recht", { id: k.id, rolle: e.target.value }, "Geändert.")().catch((f) => melden(f.message, null, true)) }, Object.entries(RECHTE).map(([r, t]) => el("option", { value: r, selected: r === k.rolle }, t))),
         knopf(k.gesperrt ? "Entsperren" : "Sperren", nochmal("ki_sperren", { id: k.id, gesperrt: !k.gesperrt }, k.gesperrt ? `${k.name} darf wieder hinein.` : `${k.name} ist ausgesperrt.`)),
         knopf("Entfernen", async () => { if (await fragen(`${k.name} entfernen?`, "Die KI muss sich danach neu verbinden. Ihre Notizen bleiben erhalten.", "Entfernen", "weg")) await nochmal("ki_entfernen", { id: k.id }, "Entfernt.")(); }, "weg")))) : el("p", { class: "leer" }, "Noch ist keine KI verbunden.")),
-    el("div", { class: "zweispaltig" }, el("section", { class: "abschnitt" }, el("h2", {}, "KI verbinden"), kopplung(d)),
+    el("div", { class: "zweispaltig" }, el("div", {}, el("section", { class: "abschnitt" }, el("h2", {}, "KI verbinden"), kopplung(d)), auswahl(d)),
       el("section", { class: "abschnitt" }, el("h2", {}, "Wurde jemand abgewiesen?"), fremde.length ? el("ul", { class: "projekte" }, fremde.slice(0, 12).map((p) => el("li", {}, el("p", {}, p.wer), el("p", { class: "klein" }, `${p.ergebnis.replace("abgewiesen: ", "")}, ${p.anzahl > 1 ? `${p.anzahl} Mal, ` : ""}${seitZeit(p.zeit)}`)))) : el("p", { class: "leer" }, "Bisher hat niemand Fremdes angeklopft."),
         nebenbei && el("p", { class: "klein" }, `Über Home Assistant hat ${seitZeit(nebenbei.zeit)} ein Programm hier nachgesehen, zum Beispiel eine KI mit Zugriff auf deinen Server.`)))];
+}
+
+/** Was KIs mit „sieht nur Ausgewähltes“ finden. Anfangs nichts. */
+function auswahl(d) {
+  const namen = { "haus:raeume": "Dein Haus: Räume und Geräte", "haus:ablaeufe": "Dein Haus: Automationen, Skripte und Apps" }, summe = el("p", { style: "margin-top:.8rem;font-weight:650" });
+  const zaehlen = () => { const n = d.gruppen.filter((g) => g.frei).reduce((s, g) => s + g.anzahl, 0); summe.textContent = n ? `Fremde KIs sehen ${viele(n, "Notiz", "Notizen")}.` : "Noch nichts ausgewählt, fremde KIs sehen keine Notiz von dir."; };
+  zaehlen();
+  return el("section", { class: "abschnitt" }, el("h2", {}, "Auswahl für fremde KIs"), el("p", { style: "margin-bottom:.6rem;max-width:66ch" }, "Hak an, was KIs mit „sieht nur Ausgewähltes“ lesen dürfen. Was sie lesen, landet bei ihrem Anbieter. Vorlieben, Projekte, Termine, Entscheidungen und deine eigenen Einträge sind hier nie dabei."),
+    el("div", { class: "auswahl" }, d.gruppen.map((g) => { const feld = el("input", { type: "checkbox", checked: g.frei, onchange: async () => { try { await rufen("freigeben", { gruppe: g.id, ja: feld.checked }); g.frei = feld.checked; zaehlen(); } catch (f) { feld.checked = g.frei; melden(f.message, null, true); } } });
+      return el("label", { class: "haken" }, feld, el("span", {}, namen[g.id] || g.id, " ", el("span", { class: "klein" }, g.anzahl))); })), summe);
 }
 
 function kopplung(d) {
@@ -566,7 +576,7 @@ function kopplung(d) {
   const sicht = el("select", { class: "feld", style: "width:auto;margin:.4rem .6rem .4rem 0", "aria-label": "Was sieht sie?" }, Object.entries(BEREICHE).map(([r, t]) => el("option", { value: r, selected: r === "technik" }, t)));
   const wahl3 = rolle("r-andere"), andere = el("input", { type: "checkbox", id: "andere", onchange: () => { fremd.hidden = !andere.checked; eigen.hidden = andere.checked; } });
   wahl3.value = "lesen";
-  const fremd = el("div", { hidden: true }, wahl3, sicht, el("p", { class: "klein" }, `Was eine KI liest, landet bei ihrem Anbieter. „Nur Technik“ sind gerade ${viele(d.technik, "Notiz", "Notizen")} über Geräte, Lösungen und dein Haus. Vorlieben, Projekte, Termine, Entscheidungen und deine eigenen Einträge bleiben verborgen.`));
+  const fremd = el("div", { hidden: true }, wahl3, sicht, el("p", { class: "klein" }, "Was sie sehen soll, hakst du unten bei „Auswahl für fremde KIs“ an."));
   const wahl = rolle("r-code"), eigen = el("span", {}, wahl), wahl2 = rolle("r-schluessel"), name = el("input", { class: "feld", placeholder: "Name, zum Beispiel Claude am PC", "aria-label": "Name des Programms", style: "max-width:20rem" });
   return el("div", { class: "kopplung" },
     d.adresse ? el("ol", {}, el("li", {}, el("p", {}, "Trag diese Adresse in der KI als eigenen Connector ein:"), el("span", { class: "adresse" }, `${d.adresse}/mcp`), kopieren(`${d.adresse}/mcp`)),
@@ -600,7 +610,7 @@ async function auswertung() {
     s.taeglich.length ? el("section", { class: "abschnitt" }, el("h2", {}, "So wächst der Speicher"), saeulen(s.taeglich)) : null,
     el("div", { class: "zweispaltig" }, el("section", { class: "abschnitt" }, el("h2", {}, "Welche KI nutzt BobNet?"), Object.keys(s.je_ki).length ? nutzer(s.je_ki) : el("p", { class: "leer" }, "In diesem Zeitraum niemand."), el("h2", { style: "margin:1.75rem 0 .8rem" }, "Welches Projekt?"), Object.keys(s.je_projekt).length ? nutzer(s.je_projekt) : el("p", { class: "leer" }, "Noch keines.")),
       el("div", {}, haeufig("Gesucht, aber nicht gefunden", s.suchen_ohne_treffer.map((x) => [x.frage, x.anzahl]), "Bisher wurde alles gefunden."), haeufig("Am häufigsten geöffnet", s.oft_geoeffnet.map((x) => [x.titel || x.pfad, x.anzahl, wegZu(x.pfad)]), "Noch hat niemand eine Notiz geöffnet."))),
-    s.regeln_ausgelassen.length ? haeufig("Regeln ausgelassen", s.regeln_ausgelassen.map((x) => [`${x.wer}${x.projekt === "ohne Angabe" ? "" : `, ${x.projekt}`}: ${x.was}`, x.anzahl]), "") : null,
+    s.regeln_ausgelassen.length ? haeufig("Regeln übersprungen, BobNet hat aufgepasst", s.regeln_ausgelassen.map((x) => [`${x.wer}${x.projekt === "ohne Angabe" ? "" : `, ${x.projekt}`}: ${x.was}`, x.anzahl]), "") : null,
     el("div", { class: "zweispaltig" }, haeufig("Abgelehnt, und warum", s.ablehnungen.map((x) => [x.grund.replace(/^[^:]*: /, ""), x.anzahl]), "Es wurde nichts abgelehnt."), haeufig("Fehler", s.fehler.map((x) => [`${x.zeit}, ${x.werkzeug}: ${x.grund}`, 1]), "Keine Fehler.")),
     heute ? el("section", { class: "abschnitt" }, el("h2", {}, "Platz auf der Platte"), el("p", {}, `Notizen ${groesse(heute.bytes_notizen)}, Verlauf ${groesse(heute.bytes_verlauf)}, Bilder ${groesse(heute.bytes_bilder)}, Suchindex ${groesse(heute.bytes_suchindex)}, Suchmodell ${groesse(heute.bytes_suchmodell)}. Frei sind noch ${groesse(heute.bytes_frei)}.`)) : null,
     el("details", {}, el("summary", {}, "Debug-Log ansehen"), el("p", { class: "klein", style: "margin-bottom:.6rem" }, `Bleibt auf deinem Gerät. Suchtexte verschwinden nach ${s.suchtexte_tage} Tagen, der Rest nach ${s.log_tage}. Notiztexte stehen nie darin.`),

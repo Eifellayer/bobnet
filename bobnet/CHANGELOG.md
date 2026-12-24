@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.2.1
+
+- Für fremde KIs wählst du jetzt selbst aus, was sie sehen: je Projekt und für dein Haus, auf der Seite „KIs“. Anfangs ist nichts ausgewählt.
+- Die Suche erkennt mehr Wortformen („Was isst …“ findet „Essen“).
+
 ## 0.2.0
 
 **Zurücknehmen**

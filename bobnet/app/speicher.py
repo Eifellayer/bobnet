@@ -62,7 +62,11 @@ FELDER = ("titel", "kurz", "art", "dauer", "langzeit_grund", "projekt", "stand",
 _STOPP = set("der die das den dem des ein eine einer eines einem einen und oder aber ist sind war im in am an auf aus "
              "bei mit von vom zu zum zur für fuer wie was wer wo wann warum welche welcher welches ich du wir ihr mein "
              "meine dein deine hat haben wird werden nicht auch noch nur es sich man dass kein keine keinen so da dann wenn als kann "
-             "soll gibt denn mal bitte dieser diese dieses the and for with what how".split())
+             "soll gibt denn mal bitte gern gerne hier dort eigentlich dieser diese dieses the and for with what how".split())
+
+# Tätigkeitswörter, deren Stamm sich so ändert, dass der Wortvergleich sie sonst nicht wiederfindet.
+_FORMEN = {"isst": "essen", "faehrt": "fahren", "schlaeft": "schlafen", "laeuft": "laufen", "laedt": "laden", "waescht": "waschen",
+           "traegt": "tragen", "liest": "lesen", "trinkt": "trinken", "heisst": "heissen", "haelt": "halten", "faellt": "fallen"}
 
 # Sagen in einem Speicher über ein Zuhause nichts darüber, ob eine Notiz die Frage beantwortet.
 _ALLERWELT = {"haus", "wohnung", "zuhaus", "info", "infos", "frag", "thema", "problem"}
@@ -120,6 +124,7 @@ def _stammworte(frage: str) -> dict[str, bool]:
     worte: dict[str, bool] = {}
     for wort in re.findall(r"[^\W_](?:[\w.:/-]*[^\W_])?", frage):
         w = falten(wort).strip()
+        w = _FORMEN.get(w, w)
         if wort.lower() in _STOPP or len(w) < 2:
             continue
         if len(w) >= 6 and w.isalpha():
@@ -422,9 +427,16 @@ class Speicher:
 
     @staticmethod
     def technisch(n: Notiz) -> bool:
-        """Darf eine KI das sehen, die nur Technik sehen soll?"""
+        """Kommt das überhaupt infrage für eine KI, die nur Ausgewähltes sieht? Persönliches nie, auch nicht versehentlich."""
         return n.ordner == HAUS or (n.ordner == WISSEN and n.art in TECHNIK_ARTEN and n.kopf.get("ki") not in (None, "", "Besitzer")
                                     and n.kopf.get("quelle") != "Selbst eingetragen" and not n.kopf.get("vertraulich"))
+
+    @staticmethod
+    def gruppe(n: Notiz) -> str:
+        """Womit der Besitzer in einem Rutsch entscheidet, was fremde KIs sehen: Projekt oder Teil des Hauses."""
+        if n.ordner != HAUS:
+            return str(n.kopf.get("projekt") or "Ohne Projekt")
+        return "haus:raeume" if str(n.kopf.get("ha_id") or "").startswith(("raum:", "geraete:")) else "haus:ablaeufe"
 
     def alle(self, *ordner: str) -> list[Notiz]:
         ergebnis = []

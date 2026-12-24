@@ -265,7 +265,9 @@ dialog.vorschau{width:min(38rem,calc(100vw - 2rem))}
 .rolle h3{margin-top:.9rem}
 .rolle ul{margin:.3rem 0 0;padding-left:1.2rem}
 .haken{display:flex;gap:.6rem;align-items:center;margin:.6rem 0;cursor:pointer}
-.haken input{width:1.2rem;height:1.2rem;accent-color:var(--sonne-tief)}
+.haken input{flex:none;width:1.2rem;height:1.2rem;accent-color:var(--sonne-tief)}
 .aehnlich{margin-top:2rem}
 .aehnlich h2{font-size:1.0625rem;color:var(--leise)}
 @media (max-width:46rem){.bilder{grid-template-columns:repeat(2,minmax(0,1fr));gap:.9rem}.bildflaeche img{height:8rem}}
+.auswahl{display:grid;grid-template-columns:repeat(auto-fill,minmax(17rem,1fr));gap:0 1.5rem}
+.auswahl .haken{margin:.35rem 0}

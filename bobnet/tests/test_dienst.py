@@ -378,8 +378,8 @@ def test_ohne_start_wird_nichts_geschrieben(dienst):
     _, _, fremd, _, ok = rufen(dienst, s, ("start", {"projekt": "Küche"}), ("merken", neu), ("start", {"projekt": "garten"}), ("merken", neu), beginnen=False)
     assert "„start“" in fremd and ok["ergebnis"] == "gespeichert" and "ohne_suche" not in ok
     werte = dienst.seite("statistik", stunden=1)[1]["regeln_ausgelassen"]
-    assert sum(x["anzahl"] for x in werte if x["wer"] == "Eilige KI" and x["was"].startswith("ohne „start“")) == 5
-    assert any(x["wer"] == "Eilige KI" and "ohne Suche" in x["was"] for x in werte)
+    assert sum(x["anzahl"] for x in werte if x["wer"] == "Eilige KI" and x["was"].startswith("Regeln und Einstieg")) == 5
+    assert any(x["wer"] == "Eilige KI" and "nicht nachgesehen" in x["was"] for x in werte)
 
 
 def test_neue_regeln_muss_jede_ki_neu_lesen(dienst):
@@ -433,6 +433,12 @@ def test_neue_ki_beginnt_klein(dienst):
 
     code = dienst.seite("code", rolle="schreiben", bereich="technik", andere=True)[1]["code"]
     token = anmelden(dienst, "https://grok.com/connectors/callback", code, "Grok")[0].json()["access_token"]
+    # Ohne Auswahl des Besitzers sieht sie gar nichts, danach nur die gewählte Gruppe
+    leer = rufen(dienst, token, ("start", {"projekt": "Test"}), ("suchen", {"frage": "Waschmaschine Türdichtung"}), ("lesen", {"pfad": "Waschmaschine: Türdichtung"}))
+    assert leer[1]["notizen"] == leer[1]["aus_home_assistant"] == 0 and leer[2]["treffer"] == [] and "gibt es nicht" in leer[3]
+    gruppen = {g["id"]: g for g in dienst.seite("kis")[1]["gruppen"]}
+    assert "Urlaub" not in gruppen and not any(g["frei"] for g in gruppen.values())
+    dienst.seite("freigeben", gruppe=NOTIZ["projekt"], ja=True)
     werkzeuge, start, reise, kaffee, wasch, dicht, eigen, vorliebe, verknuepft, regel, titel = rufen(
         dienst, token, ("start", {"projekt": "Test"}), ("suchen", {"frage": "Reise Sommer Norden"}), ("lesen", {"pfad": "04-Projekte/geheime-reiseplaene.md"}),
         ("suchen", {"frage": "Waschmaschine Türdichtung"}), ("lesen", {"pfad": "Waschmaschine: Türdichtung"}),
@@ -440,7 +446,7 @@ def test_neue_ki_beginnt_klein(dienst):
         ("merken", {**NOTIZ, "titel": "Neue Vorliebe von Grok", "art": "vorliebe", "projekt": "Test"}),
         ("merken", {**NOTIZ, "titel": "Grok verknüpft Privates", "projekt": "Test", "gehoert_zu": ["04-Projekte/geheime-reiseplaene.md"]}),
         ("lesen", {"pfad": "00-Regeln/Regeln.md"}), ("lesen", {"pfad": "Geheime Reisepläne"}))
-    assert werkzeuge == ["aendern", "bild_anhaengen", "lesen", "merken", "start", "suchen"] and "zustaendig" not in start and "nur Technik" in start["hinweis"]
+    assert werkzeuge == ["aendern", "bild_anhaengen", "lesen", "merken", "start", "suchen"] and "zustaendig" not in start and "ausgewählt hat" in start["hinweis"] and start["aus_home_assistant"] == 0
     assert "Reisepläne" not in json.dumps(reise, ensure_ascii=False) and "gibt es nicht" in kaffee and "gibt es nicht" in regel and "gibt es nicht" in titel
     assert wasch["treffer"][0]["passt"] == "ja" and "gehoert_zu" not in dicht and "reiseplaene" not in json.dumps(dicht)
     assert eigen["ergebnis"] == "gespeichert" and "nur Technik" in vorliebe and "gibt es nicht" in verknuepft
@@ -456,6 +462,8 @@ def test_neue_ki_beginnt_klein(dienst):
     assert dienst.seite("suchen", frage="Kritzelei")[1]["notizen"] == [] and dienst.seite("suchen", frage="Waschmaschine")[1]["notizen"]
     letzter = dienst.seite("verlauf", anzahl=1)[1]["ereignisse"][0]
     assert letzter["satz"] == "Du hast alles von Grok zurückgenommen."
+    dienst.seite("freigeben", gruppe=NOTIZ["projekt"], ja=False)
+    assert rufen(dienst, token, ("suchen", {"frage": "Waschmaschine Türdichtung"}))[1]["treffer"] == []
     ki = next(k for k in dienst.seite("kis")[1]["kis"] if k["name"] == "Grok")
     dienst.seite("ki_bereich", id=ki["id"], bereich="alles")
     assert "Reisepläne" in json.dumps(rufen(dienst, token, ("suchen", {"frage": "Reise Sommer Norden"}))[1], ensure_ascii=False)

@@ -5,6 +5,7 @@ Bleibt auf dem Gerät. Notiztexte und Zugangsdaten stehen nie darin, Suchtexte l
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -15,6 +16,7 @@ from typing import Any
 GRENZE = 50_000
 WERKZEUGE_LESEN = ("start", "suchen", "lesen", "verwalten: liste", "verwalten: dubletten", "verwalten: veraltete", "verwalten: auswertung")
 ABLAUF = "Ablauf: "  # So beginnt der Grund, wenn eine KI einen Pflichtschritt ausgelassen hat.
+AUSGELASSEN = {"ohne „start“": "Regeln und Einstieg nicht gelesen", "ohne Suche": "nicht nachgesehen, ob es das schon gibt"}
 ZEICHEN_JE_TOKEN = 3  # vorsichtige Schätzung für deutschen Text
 
 
@@ -109,7 +111,7 @@ class Logbuch:
                 elif not z["woertlich"]:
                     aehnlich[text] += 1
             if (z["grund"] or "").startswith(ABLAUF):
-                ausgelassen[(z["wer"], z["projekt"] or "ohne Angabe", z["grund"].removeprefix(ABLAUF))] += 1
+                ausgelassen[(z["wer"], z["projekt"] or "ohne Angabe", AUSGELASSEN.get(re.split(r"[.,]", z["grund"].removeprefix(ABLAUF))[0], "anderer Schritt"))] += 1
             elif z["ergebnis"] == "abgelehnt":
                 gruende[f"{z['werkzeug']}: {z['grund'].removeprefix('Abgelehnt: ')}"] += 1
             elif z["ergebnis"] == "fehler":

@@ -109,7 +109,10 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
         return STUFE[zugang.rolle] >= RECHTE.get(name, 2) and not (zugang.bereich == "technik" and name in NUR_MIT_ALLEM)
 
     def sicht(zugang: Zugang) -> Callable[[Notiz], bool] | None:
-        return speicher.technisch if zugang.bereich == "technik" else None
+        if zugang.bereich != "technik":
+            return None
+        frei = zugaenge.freigaben()
+        return lambda n: speicher.technisch(n) and (speicher.gruppe(n) in frei or n.kopf.get("ki") == zugang.name)
 
     def holen(zugang: Zugang, pfad: str) -> Notiz:
         """Öffnet eine Notiz, auch wenn die KI ihren Titel nennt. Was sie nicht sehen darf, gibt es für sie nicht."""
@@ -216,8 +219,8 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
         def arbeit() -> dict[str, Any]:
             daten: dict[str, Any] = {"regeln": _regeltext(speicher, "Regeln.md")[:3200], "dein_recht": zugang.rolle}
             if sehen := sicht(zugang):
-                return {**daten, "notizen": sum(map(sehen, speicher.alle())), "aus_home_assistant": len(speicher.alle(HAUS)),
-                        "hinweis": "Du siehst nur Technik: Geräte, Lösungen, Wissen, Versionen und das Haus. Fehlt etwas, sag, dass du es nicht sehen kannst. "
+                return {**daten, "notizen": sum(map(sehen, speicher.alle())), "aus_home_assistant": sum(map(sehen, speicher.alle(HAUS))),
+                        "hinweis": "Du siehst nur Technik, die der Besitzer für dich ausgewählt hat. Fehlt etwas, sag, dass du es nicht sehen kannst. "
                                    f"Eintragen darfst du nur diese Arten: {', '.join(TECHNIK_ARTEN)}."}
             daten.update(notizen=len(speicher.alle()), aus_home_assistant=len(speicher.alle(HAUS)))
             karten = sorted(speicher.zustaendigkeit(), key=lambda n: str(n.kopf.get("stand")), reverse=True)
