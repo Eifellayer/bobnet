@@ -78,6 +78,10 @@ Mit **Gerätedaten übernehmen** legt BobNet Notizen über Räume, Geräte, Auto
 
 Im Ordner `addon_configs`, Unterordner mit `bobnet` im Namen, darin `notizen` und `bilder`. Du erreichst ihn zum Beispiel über Samba und kannst ihn auch mit Obsidian öffnen. Die Notizen sind in den Backups von Home Assistant enthalten, wenn du BobNet mitsicherst.
 
+## Zusehen
+
+Lass die BobNet-Seite offen, dann siehst du deinen KIs zu. Auf der Startseite zeigt das **Live-Log** jeden Handgriff, auch Suchen und Nachlesen. Trägt eine KI etwas ein, kommt ein neuer Stern dazu und der Eintrag erscheint im Blog, ohne neu zu laden. Hast du in deinem Gerät „Bewegung reduzieren“ eingeschaltet, bleibt die Seite ruhig und aktualisiert sich trotzdem.
+
 ## Auswertung und Debug-Log
 
 Die Seite **Auswertung** zeigt, wie oft gesucht wird, was nicht gefunden wurde, was abgelehnt wurde und wie viel Text BobNet an die KIs schickt. Das Log bleibt auf dem Gerät und enthält keine Notiztexte und keine Zugangsdaten. Suchtexte verschwinden nach 14 Tagen.

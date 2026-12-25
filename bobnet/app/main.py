@@ -246,16 +246,19 @@ async def laufen() -> None:
     adresse = adresse_ermitteln(einst)
     log.info("BobNet %s, %s Notizen, dazu %s aus Home Assistant, öffentliche Adresse: %s", VERSION, len(speicher.alle()), len(speicher.alle(HAUS)), adresse or "keine")
 
+    ende = False
     server = [
         uvicorn.Server(uvicorn.Config(mcp_app(speicher, zugaenge, logbuch, adresse), host="0.0.0.0", port=PORT_MCP, log_level="warning",
                                       access_log=False, server_header=False, timeout_graceful_shutdown=5)),
-        uvicorn.Server(uvicorn.Config(seite_bauen(speicher, zugaenge, logbuch, adresse), host="0.0.0.0", port=PORT_SEITE, log_level="warning",
+        uvicorn.Server(uvicorn.Config(seite_bauen(speicher, zugaenge, logbuch, adresse, lambda: ende), host="0.0.0.0", port=PORT_SEITE, log_level="warning",
                                       access_log=False, server_header=False, timeout_graceful_shutdown=5)),
     ]
     for s in server:
         s.install_signal_handlers = lambda: None  # type: ignore[attr-defined,method-assign]
 
     def beenden() -> None:
+        nonlocal ende
+        ende = True  # sonst wartet die offene Seite des Besitzers noch auf Neues und hält das Herunterfahren auf
         for s in server:
             s.should_exit = True
 

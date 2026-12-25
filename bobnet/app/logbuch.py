@@ -34,6 +34,7 @@ class Logbuch:
         datei.parent.mkdir(parents=True, exist_ok=True)
         self.log_tage, self.suchtexte_tage = log_tage, suchtexte_tage
         self._sperre = threading.RLock()
+        self.takt = 0  # zählt mit, damit die offene Seite merkt, dass etwas passiert ist
         self._db = sqlite3.connect(datei, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.executescript("""
@@ -59,6 +60,7 @@ class Logbuch:
         self._x("INSERT INTO log(zeit,wer,projekt,werkzeug,ms,ergebnis,grund,treffer,woertlich,pfade,frage,suche,zeichen,zeichen_rein) "
                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", time.time(), wer[:60], projekt[:60], werkzeug[:40], round(ms, 1), ergebnis, grund[:300],
                 treffer, woertlich, json.dumps((pfade or [])[:15], ensure_ascii=False), frage[:300], suche, zeichen, zeichen_rein)
+        self.takt += 1
 
     def starts(self, wer: str, seit: float) -> set[str]:
         """Für welche Projekte hat dieser Zugang seither die Regeln bekommen? "" = ohne Angabe.

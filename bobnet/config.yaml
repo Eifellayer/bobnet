@@ -1,5 +1,5 @@
 name: BobNet
-version: "0.2.12"
+version: "0.2.13"
 slug: bobnet
 description: "Gemeinsamer Langzeitspeicher für Claude und ChatGPT, lokal als Markdown-Notizen"
 url: https://github.com/Eifellayer/bobnet

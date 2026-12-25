@@ -6,7 +6,7 @@ Wer mit Claude oder ChatGPT arbeitet, kennt das: In jedem neuen Chat erklärst d
 
 BobNet läuft als App in [Home Assistant](https://www.home-assistant.io/) auf deinem eigenen Gerät.
 
-![Startseite von BobNet: Eingabefeld, alle Notizen als Sternkarte, die letzten Einträge und die Projekte](docs/bilder/start.png)
+![Startseite von BobNet: Eingabefeld, alle Notizen als Sternkarte, die letzten Einträge und das Live-Log](docs/bilder/start.png)
 
 *Alle Bilder zeigen erfundene Beispieldaten.*
 
@@ -53,6 +53,7 @@ Die KI muss BobNet dafür von sich aus aufrufen. BobNet fordert sie beim Verbind
 | Funktion | Was du davon hast |
 |---|---|
 | Blog | Du siehst, welche KI wann was eingetragen oder geändert hat. |
+| Live-Log | Bei offener Seite siehst du deinen KIs zu: Jede Suche und jeder Eintrag erscheint sofort, neue Notizen kommen als Sternschnuppe auf die Karte. |
 | Zurücknehmen | Einen Schritt, einen ganzen Tag oder alles von einer KI, mit Vorschau. |
 | Zu klären | Hat eine KI Zahlen oder Typen dazugeschrieben, die du nicht genannt hast, fragt BobNet nach. Dort steht auch, wonach deine KIs vergeblich gesucht haben. |
 | Auswertung | Wie oft gesucht wird, was nicht gefunden wurde und wie viel Text an die KIs geht. |

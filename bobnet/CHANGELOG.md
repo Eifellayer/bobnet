@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.2.13
+
+- Die offene Seite läuft von selbst mit: Trägt eine KI etwas ein, fliegt auf der Startseite ein neuer Stern an seinen Platz, und der Eintrag erscheint oben im Blog, ohne neu zu laden. Liest oder ändert eine KI eine Notiz, leuchtet ihr Stern kurz auf. Was du gerade tippst oder aufgeklappt hast, bleibt stehen.
+- Neu auf der Startseite: ein kleines **Live-Log**. Es zeigt jeden Handgriff deiner KIs, auch Suchen und Nachlesen. Im Blog steht weiter nur, was sich geändert hat.
+- „Wer kümmert sich worum?“ steht nicht mehr auf der Startseite. Die KIs bekommen die Zuständigkeiten wie bisher, du findest sie unter **Notizen**, Bereich **Projekte**.
+- Ändert eine KI die Notiz, die du gerade liest, oder kommt im Blog etwas dazu, während du weiter unten bist, sagt ein kleiner Hinweis Bescheid. Von allein verschiebt sich nichts.
+
 ## 0.2.12
 
 - Ob Gesundheitsdaten in BobNet dürfen, entscheiden allein deine Regeln unter **Mehr**. Die festen Texte für die KIs verbieten sie nicht mehr. Passwörter, PINs und Bankdaten bleiben verboten.

@@ -88,6 +88,15 @@ label.zeile{display:block;font-weight:600;margin:0 0 .35rem}
 @keyframes neu{0%{r:2;opacity:0}40%{r:16;opacity:.9}100%{r:26;opacity:0}}
 .gruppe{animation:auf .7s ease-out both}
 .ring{fill:none;stroke:var(--sonne);stroke-width:2;animation:neu 1.6s ease-out 2 both}
+.ring.einmal{animation-iteration-count:1}
+.ring.lesen{stroke:var(--stern-text)}
+/* Ein neuer Stern kommt als Sternschnuppe an seinen Platz */
+.karte.ruhig .gruppe{animation:none}
+@keyframes schnuppe{0%{opacity:0;translate:var(--weg)}30%{opacity:.95}85%{opacity:.95}100%{opacity:0;translate:0 0}}
+@keyframes ankommen{from{opacity:0}}
+.schnuppe{fill:#fff;opacity:0;pointer-events:none;animation:schnuppe .85s cubic-bezier(.4,.1,.8,.7) var(--wann,0s)}
+.ankunft .punkt{animation:ankommen .3s ease-out calc(var(--wann,0s) + .75s) backwards}
+.ankunft .ring{animation-delay:calc(var(--wann,0s) + .75s)}
 .legende{display:flex;flex-wrap:wrap;gap:.4rem 1.25rem;color:var(--stern-text);font-size:.92rem;margin-top:.9rem}
 .legende span{display:inline-flex;align-items:center;gap:.45rem}
 .legende svg{width:12px;height:12px}
@@ -97,6 +106,23 @@ label.zeile{display:block;font-weight:600;margin:0 0 .35rem}
 .zweispaltig{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:2.25rem 3rem;align-items:start}
 .abschnitt{margin-bottom:2.25rem}
 .abschnitt>h2{margin-bottom:.8rem}
+
+/* Live-Log */
+.durch{display:contents}
+.live h2{display:flex;align-items:center;gap:.6rem}
+@keyframes puls{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--haus) 55%,transparent)}70%,100%{box-shadow:0 0 0 .55rem transparent}}
+.puls{width:.62rem;height:.62rem;border-radius:50%;background:var(--haus);animation:puls 2.6s ease-out infinite}
+.log{list-style:none;margin:0;padding:0;font-size:.95rem;line-height:1.45}
+.log li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 .75rem;padding:.42rem 0;border-bottom:1px solid var(--linie);overflow-wrap:anywhere}
+.log li:last-child{border-bottom:0}
+.log time{color:var(--leise);font-variant-numeric:tabular-nums}
+.log a{color:inherit;text-decoration-color:var(--leise)}
+.log .wo{color:var(--leise)}
+.log .art-nein>span{color:var(--gefahr)}
+.log+.textknopf{margin-top:.4rem}
+.getrennt{display:none}
+.ohne-verbindung .getrennt{display:block;margin-bottom:.4rem}
+.ohne-verbindung .puls{animation:none;background:var(--leise)}
 
 /* Blog */
 .tag{font-size:1rem;color:var(--leise);font-weight:600;margin:1.6rem 0 .3rem}
@@ -210,6 +236,8 @@ dialog p{margin:.7rem 0 1.25rem}
 .meldung{background:var(--nacht-tief);color:#fff;border:1px solid var(--nacht-rand);border-radius:12px;padding:.7rem 1.1rem;display:flex;gap:.5rem 1.1rem;align-items:center;flex-wrap:wrap}
 .meldung.fehler{background:#7d1a27;border-color:#c14b58}
 .meldung button{color:var(--sonne)}
+#neues{position:sticky;top:calc(.6rem + env(safe-area-inset-top));height:0;z-index:15;display:flex;justify-content:center;padding:0 1rem}
+#neues .meldung{height:max-content;margin-top:.6rem;padding:.45rem 1.1rem;box-shadow:0 6px 20px rgb(8 10 30/.35)}
 .nurmobil{display:none}
 
 @media (max-width:70rem){
@@ -217,7 +245,7 @@ dialog p{margin:.7rem 0 1.25rem}
 }
 @media (max-width:60rem){
   .zweispaltig,.artikel{grid-template-columns:minmax(0,1fr)}
-  .startrechts{display:contents}.startrechts .wartet{order:-1;margin-bottom:0}
+  .startrechts{display:contents}.startrechts .wartet,.startrechts .live{order:-1;margin-bottom:0}
   .steckbrief{order:2}.verweisblock{order:3}
 }
 @media (max-width:46rem){

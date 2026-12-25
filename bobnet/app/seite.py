@@ -19,7 +19,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from bilder import MAX_BYTES
 from einstellungen import INGRESS_VON, LAUF, PORT_MCP, VERSION
-from logbuch import Logbuch
+from logbuch import ABLAUF, OHNE_START, WERKZEUGE_LESEN, ZURUECK_GRUND, Logbuch
 from speicher import AKTIV, ARCHIV, EINGANG, HAUS, SUCHBAR, Ablehnung, Notiz, Speicher, als_datum, falten
 from zugang import BEREICHE, EINGESTELLT, ROLLEN, Zugaenge
 
@@ -38,6 +38,17 @@ _SAETZE = {
     "Müll geleert": "hat Ungenutztes endgültig aus dem Archiv geworfen: {t}", "Regeln geändert": "hat die Regeln geändert", "Zitate entfernt": "hat wörtliche Zitate aus den Notizen entfernt", "Zuständigkeit": "hat eingetragen, wofür das Projekt {t} zuständig ist",
 }
 _NEBENBEI = ("Prüfdaten", "Start:")
+# Das mitlaufende Log: was vor und was nach dem Titel steht.
+_LOG = {
+    "start": ("liest die Regeln", ""), "suchen": ("sucht", ""), "lesen": ("liest", ""), "merken": ("merkt sich", ""), "aendern": ("ändert", ""),
+    "bild_anhaengen": ("hängt ein Bild an", ""), "bild_hochladen": ("schickt das Bild für", ""), "projekt_melden": ("meldet, woran gearbeitet wird", ""),
+    "verwalten: archivieren": ("legt", " ins Archiv"), "verwalten: umordnen": ("sortiert", " neu ein"), "verwalten: bestaetigen": ("bestätigt", ""),
+}
+_LOG_ABSAGEN = (
+    (OHNE_START, "muss erst die Regeln lesen"), (ABLAUF, "ein Schritt fehlte noch"), ("kein Recht", "darf das nicht"), ("Abgelehnt:", "von BobNet abgelehnt"),
+    (ZURUECK_GRUND, "das hattest du zurückgenommen"), ("Obergrenze", "zu viel auf einmal"), ("Noch nichts geändert.", "der Eintrag ist von dir"),
+)
+WARTEN_S = 20  # So lange hält die Seite eine Anfrage offen, wenn nichts passiert. Dann fragt sie neu.
 
 # Ohne Browser kommt hier an, wer Home Assistant bedienen darf, zum Beispiel eine KI über den Home-Assistant-Connector.
 # Sie darf nur nachsehen und soll zum Schreiben ihren eigenen Zugang nehmen. Sonst stünde unter „Du“ etwas, was der Besitzer
@@ -46,7 +57,7 @@ _NEBENBEI = ("Prüfdaten", "Start:")
 OHNE_BROWSER = "Home Assistant, ohne Browser"
 HAUSGRUPPEN = {"haus:raeume": "Räume und Geräte", "haus:ablaeufe": "Automationen, Skripte und Apps"}
 SCHALTER = frozenset({"ki_recht", "ki_bereich", "ki_sperren", "ki_entfernen", "freigeben", "code", "schluessel", "zuruecksetzen", "zuruecknehmen"})
-NUR_NACHSEHEN = frozenset({"ueberblick", "suchen", "liste", "notiz", "verlauf", "karte", "unterschied", "kis", "statistik", "regeln", "punkt", "bilder", "tage", "vorschau", "luecken"})
+NUR_NACHSEHEN = frozenset({"ueberblick", "suchen", "liste", "notiz", "verlauf", "karte", "unterschied", "kis", "statistik", "regeln", "punkt", "bilder", "tage", "vorschau", "luecken", "neues"})
 
 
 def satz(eintrag: dict[str, str]) -> dict[str, str] | None:
@@ -81,6 +92,25 @@ def satz(eintrag: dict[str, str]) -> dict[str, str] | None:
         text = re.sub(r"^hat ", "hast ", text)
         text = text.replace("hast sich", "hast dir")
     return {"id": eintrag["id"], "zeit": eintrag["zeit"], "wer": wer, "satz": f"{wer} {text}.", "pfad": eintrag.get("pfad", "")}
+
+
+def logzeile(z: dict[str, Any], titel: dict[str, str]) -> dict[str, Any] | None:
+    """Eine Zeile für das mitlaufende Log auf der Startseite: Welche KI tut gerade was?"""
+    werkzeug, grund, ok = z["werkzeug"], z["grund"] or "", z["ergebnis"] == "ok"
+    if z["wer"] == "Anschluss":
+        return None
+    lesend = werkzeug in WERKZEUGE_LESEN
+    vor, nach = _LOG.get(werkzeug, ("sieht nach, was aufzuräumen ist" if lesend else "räumt auf", ""))
+    pfad = (z["pfade"] or [""])[0] if werkzeug not in ("start", "suchen", "projekt_melden") else ""
+    worum = " ".join((z["frage"] or "").split()) if werkzeug == "suchen" else titel.get(pfad) or (
+        pfad.rsplit("/", 1)[-1].removesuffix(".md").replace("-", " ") if pfad.endswith(".md") else pfad)
+    if werkzeug == "suchen":
+        vor, nach = vor if worum else "sucht etwas", "" if z["woertlich"] or not ok else ", findet nichts"
+    if not ok:
+        warum = "Fehler in BobNet" if z["ergebnis"] == "fehler" else next((t for anfang, t in _LOG_ABSAGEN if grund.startswith(anfang)), "hat nicht geklappt")
+        vor, nach = (vor, f", {warum}") if lesend else ("wollte etwas eintragen" if not worum else "wollte eintragen:", f", {warum}")
+    return {"id": f"l{z['nr']}", "zeit": z["zeit"], "wer": z["wer"], "projekt": z["projekt"] or "", "vor": vor, "titel": worum[:160], "nach": nach,
+            "pfad": pfad if pfad in titel else "", "art": "nein" if not ok else "lesen" if lesend else "schreiben"}
 
 
 def _kurz(speicher: Speicher, n: Notiz, auszug: str = "") -> dict[str, Any]:
@@ -123,7 +153,9 @@ class NurIngress:
         await self.app(scope, receive, send)
 
 
-def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adresse: str) -> ASGIApp:
+def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adresse: str, endet: Callable[[], bool] = lambda: False) -> ASGIApp:
+    beginn = f"{time.time():.0f}"
+
     def netz() -> dict[str, str]:
         try:
             return json.loads((LAUF / "netz.json").read_text("utf-8"))
@@ -145,10 +177,35 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
             "suche": {"zustand": speicher.suche.zustand, "meldung": speicher.suche.meldung,
                       "ms": round(messung[len(messung) // 2], 1) if messung else None, "anzahl": len(messung)},
             "netz": netz(), "adresse": adresse, "version": VERSION, "gesperrt": sum(z.gesperrt for z in zugaenge.alle()),
-            "projekte": [{"pfad": n.pfad, "projekt": str(n.kopf.get("projekt")), "themen": n.kopf.get("themen"), "gerade": str(n.kopf.get("gerade") or ""),
-                          "stand": str(n.kopf.get("stand"))} for n in speicher.zustaendigkeit()],
             "kis": [z.name for z in zugaenge.alle()], "haus": {**speicher.haus_stand, "notizen": len(speicher.alle(HAUS))},
         }
+
+    def marke() -> str:
+        return f"{beginn}.{speicher.takt}.{logbuch.takt}"
+
+    async def abwarten(bekannt: str) -> None:
+        """Hält die Anfrage der offenen Seite fest, bis sich etwas tut. So steht Neues sofort da, ohne dass die Seite ständig nachfragt."""
+        bis = time.monotonic() + WARTEN_S
+        while bekannt == marke() and time.monotonic() < bis and not endet():
+            await asyncio.sleep(0.4)
+        if bekannt and bekannt != marke():
+            await asyncio.sleep(0.3)  # Eintrag und Protokollzeile kommen kurz nacheinander
+
+    def neues(_: dict) -> dict:
+        """Was die offene Seite braucht, um von selbst mitzulaufen: ob sich an den Notizen etwas geändert hat und das Log."""
+        jetzt, notizen = marke(), f"{beginn}.{speicher.takt}"
+        titel = {n.pfad: n.titel for n in speicher.alle(*SUCHBAR, ARCHIV, EINGANG)}
+        zeilen = [x for z in logbuch.letzte(60) if (x := logzeile(z, titel))]
+        # Was die KIs tun, steht schon im Protokoll. Aus dem Verlauf kommt nur dazu, was du selbst und die App ändern.
+        kis_ = {z.name for z in zugaenge.alle()} | {z["wer"] for z in zeilen}
+        for e in speicher.aenderungen(40):
+            if e["wer"] not in kis_ and (s := satz(e)):
+                rest = s["satz"].removeprefix(f"{s['wer']} ").removesuffix(".")
+                t = re.search(r"„(.*)“", rest)
+                zeilen.append({"id": s["id"], "zeit": float(e["sekunden"]), "wer": s["wer"], "projekt": "", "vor": rest[:t.start()].rstrip() if t else rest,
+                               "titel": t[1] if t else "", "nach": rest[t.end():] if t else "", "pfad": s["pfad"], "art": "schreiben"})
+        zeilen.sort(key=lambda z: -z["zeit"])
+        return {"marke": jetzt, "notizen": notizen, "version": VERSION, "log": zeilen[:40]}
 
     def suchen(d: dict) -> dict:
         frage = str(d.get("frage", "")).strip()[:300]
@@ -274,7 +331,7 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
         return {"name": zugang.name, "schluessel": wert}
 
     aktionen: dict[str, Callable[[dict], dict]] = {
-        "ueberblick": ueberblick, "suchen": suchen, "liste": liste, "verlauf": verlauf, "karte": karte, "unterschied": unterschied, "kis": kis,
+        "ueberblick": ueberblick, "neues": neues, "suchen": suchen, "liste": liste, "verlauf": verlauf, "karte": karte, "unterschied": unterschied, "kis": kis,
         "notiz": oeffnen, "bilder": bilder, "tage": lambda _: {"tage": speicher.tage()},
         "vorschau": lambda d: speicher.ruecksetzen_ansehen(str(d["punkt"])) if d.get("punkt") else speicher.ruecknahme_ansehen(str(d.get("wer") or ""), str(d.get("tag") or "")),
         "zuruecknehmen": lambda d: speicher.zuruecknehmen(str(d["marke"]), str(d.get("wer") or ""), str(d.get("tag") or "")),
@@ -335,6 +392,8 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
                 daten["_ohne_browser"] = True
                 if name in ("suchen", "notiz", "liste", "punkt"):
                     zugaenge.notieren(OHNE_BROWSER, "Nachgesehen", str(daten.get("frage") or daten.get("pfad") or name))
+            elif request.path_params["aktion"] == "neues":
+                await abwarten(str(daten.get("marke") or ""))
             satz_dazu = schaltung(request.path_params["aktion"], daten) if request.path_params["aktion"] in SCHALTER else ""
             antwort = await asyncio.to_thread(aktion, daten)
             if satz_dazu:

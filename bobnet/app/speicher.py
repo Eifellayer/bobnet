@@ -268,6 +268,7 @@ class Speicher:
         self.daten = daten
         self.bildablage = Bilder(wurzel.parent / "bilder", einst.bilder_mb)
         self.sperre = threading.RLock()
+        self.takt = 0  # zählt jeden Schritt im Verlauf mit, damit die offene Seite Neues sofort zeigen kann
         self.suche = SuchStand()
         self.haus_stand: dict[str, Any] = {"zustand": "wartet" if einst.haus_uebernehmen else "aus"}
         self._vault: Any = None
@@ -321,6 +322,8 @@ class Speicher:
         e = subprocess.run(befehl, env=umgebung, capture_output=True, text=True, timeout=60)
         if pruefen and e.returncode:
             raise RuntimeError(f"git {args[0]}: {e.stderr.strip()[:300]}")
+        if args[0] in ("commit", "revert"):
+            self.takt += 1
         return e.stdout
 
     def _git_vorbereiten(self) -> None:
@@ -1407,11 +1410,11 @@ class Speicher:
     def aenderungen(self, anzahl: int = 40, pfad: str | None = None, wer: str = "") -> list[dict[str, str]]:
         """Der Verlauf, neueste zuerst, auf Wunsch nur für eine Notiz, auch über Umzüge hinweg, oder nur für eine KI."""
         ausgabe = self._git("log", f"-{5000 if pfad else anzahl}", *(["--fixed-strings", f"--author={wer} <"] if wer else []), "--date=format:%d.%m.%Y %H:%M", "-M", "--name-status",
-                            "--format=%x1e%H%x1f%ad%x1f%an%x1f%s", pruefen=False)
+                            "--format=%x1e%H%x1f%ad%x1f%at%x1f%an%x1f%s", pruefen=False)
         ergebnis: list[dict[str, str]] = []
         for block in ausgabe.split("\x1e")[1:]:
             erste, *zeilen = [z for z in block.splitlines() if z]
-            e = dict(zip(("id", "zeit", "wer", "was"), erste.split("\x1f"), strict=False))
+            e = dict(zip(("id", "zeit", "sekunden", "wer", "was"), erste.split("\x1f"), strict=False))
             if wer and e.get("wer") != wer:
                 continue
             dateien = [z.split("\t") for z in zeilen]

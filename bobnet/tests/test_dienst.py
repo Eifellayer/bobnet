@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -747,3 +748,38 @@ def test_was_genau_zeigt_auch_listen(dienst):
     e = dienst.seite("verlauf", pfad=n["pfad"])[1]["ereignisse"]
     assert dienst.seite("unterschied", id=e[0]["id"])[1]["zeilen"] == [{"neu": False, "text": "- Brot"}, {"neu": True, "text": "- Käse"}]
     assert {"neu": True, "text": "- Milch"} in dienst.seite("unterschied", id=e[-1]["id"])[1]["zeilen"]
+
+
+def test_offene_seite_laeuft_mit(dienst):
+    """Die Seite hält eine Anfrage offen. Sie kommt erst zurück, wenn etwas passiert, dann aber gleich."""
+    token = dienst.seite("schluessel", name="Zuschau-KI", rolle="schreiben")[1]["schluessel"]
+    code, erst = dienst.seite("neues")
+    assert code == 200 and len(erst["log"]) <= 40 and erst["version"]
+    kopf = {"x-bobnet": "1", "user-agent": "Mozilla/5.0"}
+    with pytest.raises(httpx.ReadTimeout):  # nichts passiert, also noch keine Antwort
+        httpx.post(f"http://127.0.0.1:{dienst.ps}/api/neues", json={"marke": erst["marke"]}, headers=kopf, trust_env=False, timeout=1.5)
+    with ThreadPoolExecutor(1) as nebenbei:
+        antwort = nebenbei.submit(dienst.seite, "neues", marke=erst["marke"])
+        time.sleep(0.6)
+        assert not antwort.done()
+        rufen(dienst, token, ("suchen", {"frage": "Regenschirm Farbe", "projekt": "Flur"}), beginnen=False)
+        fertig = time.time()
+        neu = antwort.result(5)[1]
+        assert time.time() - fertig < 3 and neu["marke"] != erst["marke"] and neu["notizen"] == erst["notizen"]  # nur gesucht, keine Notiz geändert
+    assert (neu["log"][0]["wer"], neu["log"][0]["vor"], neu["log"][0]["titel"], neu["log"][0]["nach"]) == ("Zuschau-KI", "sucht", "Regenschirm Farbe", ", findet nichts")
+    _, gemerkt, geheim = rufen(dienst, token, ("merken", {**NOTIZ, "titel": "Regenschirm ist rot", "kurz": "Der Regenschirm ist rot.", "inhalt": "Er hängt im Flur.", "projekt": ""}),
+                               ("merken", {**NOTIZ, "titel": "Zugang zum Schuppen", "inhalt": "Passwort: Herbst2026!", "projekt": ""}))
+    danach = dienst.seite("neues", marke=neu["marke"])[1]
+    assert danach["notizen"] != neu["notizen"] and "Passwort" in geheim
+    abgelehnt, eingetragen = danach["log"][0], next(z for z in danach["log"] if z["vor"] == "merkt sich")
+    assert (abgelehnt["art"], abgelehnt["vor"], abgelehnt["nach"]) == ("nein", "wollte eintragen:", ", von BobNet abgelehnt")
+    assert (eingetragen["titel"], eingetragen["pfad"]) == ("Regenschirm ist rot", gemerkt["pfad"])
+    dienst.seite("merken", text="Die Gießkanne ist blau.")
+    selbst = dienst.seite("neues")[1]["log"][0]
+    assert f"{selbst['wer']} {selbst['vor']} „{selbst['titel']}“{selbst['nach']}" == "Du hast dir „Die Gießkanne ist blau“ gemerkt"
+    alles = json.dumps(danach, ensure_ascii=False)
+    assert "Herbst2026" not in alles and "Er hängt im Flur" not in alles  # im Log stehen nur Titel, keine Texte
+    # Ohne Browser wird nicht gewartet, sonst hinge eine KI fest
+    anfang = time.time()
+    assert httpx.post(f"http://127.0.0.1:{dienst.ps}/api/neues", json={"marke": dienst.seite("neues")[1]["marke"]}, headers={"x-bobnet": "1"}, trust_env=False).status_code == 200
+    assert time.time() - anfang < 2

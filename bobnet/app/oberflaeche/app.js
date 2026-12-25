@@ -15,7 +15,8 @@ const BEREICHE = { alles: "sieht alles", technik: "sieht nur Ausgewähltes" };
 const SVGNS = "http://www.w3.org/2000/svg";
 const inhalt = document.getElementById("inhalt");
 let stand = null;
-let zeichnung = 0;
+let zeichnung = 0, gezeichnet = 0, arbeitet = 0;
+let strom = null, nachfuehren = null;  // was die offene Seite von selbst mitbekommt, siehe „Mitlaufen“
 
 /* --- Bausteine --------------------------------------------------------------------------------- */
 
@@ -37,15 +38,15 @@ const knopf = (text, tun, art = "") => el("button", { type: "button", class: `kn
 const textknopf = (text, tun) => el("button", { type: "button", class: "textknopf", onclick: (e) => beschaeftigt(e.currentTarget, tun) }, text);
 
 async function beschaeftigt(k, tun) {
-  k.disabled = true;
-  try { await tun(); } catch (f) { melden(f.message, null, true); } finally { k.disabled = false; }
+  k.disabled = true; arbeitet++;
+  try { await tun(); } catch (f) { melden(f.message, null, true); } finally { k.disabled = false; arbeitet--; }
 }
 
-async function rufen(aktion, daten = {}) {
+async function rufen(aktion, daten = {}, signal = undefined) {
   if (window.bobnetBeispiel) return window.bobnetBeispiel(aktion, daten);
   let antwort;
   try {
-    antwort = await fetch(`api/${aktion}`, { method: "POST", headers: { "content-type": "application/json", "x-bobnet": "1" }, body: JSON.stringify(daten) });
+    antwort = await fetch(`api/${aktion}`, { method: "POST", headers: { "content-type": "application/json", "x-bobnet": "1" }, body: JSON.stringify(daten), signal });
   } catch {
     throw new Error("BobNet antwortet nicht. Läuft die App in Home Assistant?");
   }
@@ -295,9 +296,14 @@ const WEGE = [
   ["bilder", "Bilder"], ["kis", "KIs"], ["mehr", "Mehr", "M5 7h14M5 12h14M5 17h14"],
 ];
 
+const zuKlaeren = () => (stand ? stand.eingang.length + stand.dazu.length + stand.faellig.length + stand.nachfragen.length : 0);
+const zahl = (k) => (k === "klaeren" && zuKlaeren() ? el("span", { class: "zahl" }, zuKlaeren()) : null);
+/** Nur die Zahl an „Zu klären“ erneuern. Der Rest der Leiste bleibt stehen, sonst ginge Getipptes im Suchfeld verloren. */
+function zahlErneuern() {
+  for (const a of document.querySelectorAll('.wege a[href="#/klaeren"],#leiste a[href="#/klaeren"]')) { a.querySelector(".zahl")?.remove(); a.append(zahl("klaeren") || ""); }
+}
+
 function rahmen(bereich) {
-  const offen = stand ? stand.eingang.length + stand.dazu.length + stand.faellig.length + stand.nachfragen.length : 0;
-  const zahl = (k) => (k === "klaeren" && offen ? el("span", { class: "zahl" }, offen) : null);
   const jetzt = (k, hier) => (k === hier ? "page" : null);
   document.getElementById("kopf").replaceChildren(
     el("a", { class: "marke", href: "#/start" }, sv("svg", { viewBox: "0 0 32 32", "aria-hidden": "true" },
@@ -345,7 +351,8 @@ function merkfeld(nachher, gehoertZu = null, frage = "") {
   return form;
 }
 
-function sternkarte(karte, neuer = null) {
+/** „neue“ sind die Pfade, deren Stern gerade erst dazukommt. */
+function sternkarte(karte, neue = []) {
   const breite = Math.max(300, Math.min(inhalt.clientWidth - 40, 1100)), schmal = breite < 620;
   const gruppen = Object.keys(ARTEN).map((art) => ({ art, notizen: [] })), je = Object.fromEntries(gruppen.map((g) => [g.art, g]));
   karte.notizen.forEach((n, i) => (je[n[2]] || je.wissen).notizen.push(i));
@@ -374,9 +381,10 @@ function sternkarte(karte, neuer = null) {
     bilder.map((g) => sv("g", { class: "gruppe", style: `animation-delay:${g.i * 60}ms` },
       sv("a", { href: `#/notizen/art/${g.art}` }, sv("text", { class: "bild", x: g.x, y: g.fuss, "text-anchor": "middle" }, ARTEN[g.art], sv("tspan", { class: "n", dx: 6 }, g.notizen.length))),
       g.notizen.map((nr) => { const n = karte.notizen[nr], [x, y] = orte[nr], voll = n[2] === "haus" || n[4] === "lang";
-        return sv("g", { class: "stern", tabindex: g.notizen.length > 40 ? null : 0, role: "link", "aria-label": n[1], onpointerenter: () => zeigen_(nr), onfocus: () => zeigen_(nr), onpointerleave: () => { blase.hidden = true; }, onblur: () => { blase.hidden = true; },
+        const kommt = neue.indexOf(n[0]), tief = Math.min(170, y - 6), von = x < breite / 2 ? 1 : -1;
+        return sv("g", { class: `stern ${kommt >= 0 ? "ankunft" : ""}`, style: kommt >= 0 && `--wann:${Math.min(kommt, 8) * 0.35}s;--weg:${von * tief * 1.5}px,${-tief}px`, "data-pfad": n[0], tabindex: g.notizen.length > 40 ? null : 0, role: "link", "aria-label": n[1], onpointerenter: () => zeigen_(nr), onfocus: () => zeigen_(nr), onpointerleave: () => { blase.hidden = true; }, onblur: () => { blase.hidden = true; },
           onclick: () => { gehe(wegZu(n[0])); }, onkeydown: (e) => { if (e.key === "Enter") gehe(wegZu(n[0])); } },
-          n[0] === neuer && sv("circle", { class: "ring", cx: x, cy: y, r: 4 }),
+          kommt >= 0 && [kommt < 8 && sv("path", { class: "schnuppe", d: `M${x} ${y - 1.6}L${x + von * 66} ${y - 44}L${x} ${y + 1.6}z` }), sv("circle", { class: "ring", cx: x, cy: y, r: 4 })],
           sv("circle", { class: "punkt", cx: x, cy: y, r: voll ? r : r - 0.8, fill: voll ? farbe(n) : "#1c2145", stroke: voll ? "#1c2145" : farbe(n), "stroke-width": voll ? 1 : 2.2 }),
           sv("circle", { class: "treffer", cx: x, cy: y, r: Math.max(r + 2, abstand * 0.62) })); }))));
   const punkt = (f, hohl) => sv("svg", { viewBox: "0 0 12 12", "aria-hidden": "true" }, sv("circle", { cx: 6, cy: 6, r: hohl ? 4 : 5, fill: hohl ? "none" : f, stroke: f, "stroke-width": hohl ? 2 : 0 }));
@@ -385,26 +393,60 @@ function sternkarte(karte, neuer = null) {
     el("span", {}, punkt("#c5cbed"), "Langzeit"), el("span", {}, punkt("#c5cbed", true), "Kurzzeit, verfällt ungenutzt")));
 }
 
-async function start(neuer = null) {
-  const [, karte] = await Promise.all([ueberblick(), rufen("karte")]);
+function wartendes() {
   const offen = [[stand.eingang.length, "Eintrag wartet auf deine Freigabe.", "Einträge warten auf deine Freigabe."], [stand.dazu.length, "Notiz enthält etwas, das du so nicht gesagt hast.", "Notizen enthalten etwas, das du so nicht gesagt hast."],
     [stand.faellig.length, "Notiz könnte veraltet sein.", "Notizen könnten veraltet sein."],
     [stand.nachfragen.length, "alte Notiz hat lange niemand gebraucht.", "alte Notizen hat lange niemand gebraucht."]].filter((o) => o[0]);
+  return [offen.length ? el("section", { class: "abschnitt wartet" }, offen.map(([n, eins, mehr]) => el("p", {}, viele(n, eins, mehr))), el("a", { class: "knopf", href: "#/klaeren" }, "Jetzt klären")) : "",
+    !stand.kis.length ? el("section", { class: "abschnitt wartet" }, el("p", {}, "Noch ist keine KI verbunden."), el("a", { class: "knopf du", href: "#/kis" }, "KI verbinden")) : ""];
+}
+
+/** Das kleine Log: jede Zeile ein Handgriff, auch Nachsehen und Suchen. Im Blog steht nur, was sich geändert hat. */
+function logzeilen(anzahl) {
+  const heute = HEUTE().toDateString();
+  return strom.log.slice(0, anzahl).map((z) => { const d = new Date(z.zeit * 1000), uhr = d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    return el("li", { "data-nr": z.id, class: `art-${z.art}` }, el("time", { datetime: d.toISOString() }, d.toDateString() === heute ? uhr : `${d.toLocaleDateString("de-DE", { day: "numeric", month: "numeric" })} ${uhr}`),
+      el("span", {}, el("strong", {}, z.wer), ` ${z.vor}`, z.titel && [" „", z.pfad ? el("a", { href: wegZu(z.pfad) }, z.titel) : z.titel, "“"], z.nach, z.projekt && [" ", el("span", { class: "wo" }, `(${z.projekt})`)])); });
+}
+
+async function start(neue = []) {
+  let karte, bild, anzahl = 9;
+  const blogteil = el("div"), wartet = el("div", { class: "durch" }), log = el("ol", { class: "log" });
+  nachfuehren = async ({ zeilen, notizenNeu }) => {
+    einreihen(log, logzeilen(anzahl));
+    if (notizenNeu) {
+      const alt = karte, neu = fortschreiben(alt, await rufen("karte")), kannte = new Set(alt.notizen.map((n) => n[0]));
+      const dazu = neu.notizen.map((n) => n[0]).filter((p) => !kannte.has(p)), fokus = bild.contains(document.activeElement) && document.activeElement.dataset.pfad;
+      const frisch = sternkarte(neu, dazu);
+      frisch.classList.add("ruhig"); bild.replaceWith(frisch); [karte, bild] = [neu, frisch];
+      if (fokus) bild.querySelector(`[data-pfad="${CSS.escape(fokus)}"]`)?.focus({ preventScroll: true });
+      blogNachfuehren(blogteil, () => blogliste(stand.ereignisse.slice(0, 6), false));
+      const jetzt = wartendes();
+      if (wartet.textContent !== jetzt.map((k) => k.textContent || "").join("")) wartet.replaceChildren(...jetzt);
+      zeilen = zeilen.filter((z) => !dazu.includes(z.pfad));
+    }
+    for (const z of zeilen.slice(0, 6)) blinken(bild, z);
+  };
+  [, karte] = await Promise.all([ueberblick(), rufen("karte"), strom || rufen("neues").then((s) => { strom ||= s; })]);
+  bild = sternkarte(karte, neue);
+  blogteil.append(blogliste(stand.ereignisse.slice(0, 6), false));
+  wartet.append(...wartendes());
+  log.append(...logzeilen(anzahl));
+  const mehr = textknopf("Mehr zeigen", () => { const lang = anzahl === 9; anzahl = lang ? 40 : 9; log.replaceChildren(...logzeilen(anzahl)); mehr.textContent = lang ? "Weniger zeigen" : "Mehr zeigen"; });
   return [
-    el("section", { class: "himmel" }, el("h1", { hidden: true }, "BobNet"), merkfeld(async (n) => { await zeichnen(() => start(n.pfad)); inhalt.querySelector("textarea")?.focus(); }), sternkarte(karte, neuer)),
+    el("section", { class: "himmel" }, el("h1", { hidden: true }, "BobNet"), merkfeld(async (n) => { await zeichnen(() => start([n.pfad])); inhalt.querySelector("textarea")?.focus(); }), bild),
     el("div", { class: "zweispaltig" },
-      el("section", { class: "abschnitt" }, el("h2", {}, "Neu im Blog"), blogliste(stand.ereignisse.slice(0, 6), false),
+      el("section", { class: "abschnitt" }, el("h2", {}, "Neu im Blog"), blogteil,
         el("p", { style: "margin-top:1rem" }, el("a", { href: "#/blog" }, "Den ganzen Blog lesen"))),
-      el("div", { class: "startrechts" },
-        offen.length ? el("section", { class: "abschnitt wartet" }, offen.map(([n, eins, mehr]) => el("p", {}, viele(n, eins, mehr))), el("a", { class: "knopf", href: "#/klaeren" }, "Jetzt klären")) : null,
-        !stand.kis.length ? el("section", { class: "abschnitt wartet" }, el("p", {}, "Noch ist keine KI verbunden."), el("a", { class: "knopf du", href: "#/kis" }, "KI verbinden")) : null,
-        el("section", { class: "abschnitt" }, el("h2", {}, "Wer kümmert sich worum?"),
-          stand.projekte.length ? el("ul", { class: "projekte" }, stand.projekte.map((p) => el("li", {}, el("a", { href: wegZu(p.pfad) }, el("strong", {}, p.projekt)), el("p", {}, (p.themen || []).slice(0, 5).join(", ")),
-            p.gerade && el("p", { class: "klein" }, `Gerade: ${p.gerade}`)))) : el("p", { class: "leer" }, "Hier stehen deine Projekte, sobald sie sich gemeldet haben.")))),
+      el("div", { class: "startrechts" }, wartet,
+        el("section", { class: "abschnitt live" }, el("h2", {}, "Live-Log", el("span", { class: "puls", title: "Läuft von selbst mit" })), el("p", { class: "klein getrennt" }, "Gerade keine Verbindung zu BobNet. Ich versuche es weiter."),
+          strom.log.length ? null : el("p", { class: "leer" }, "Noch ist nichts passiert. Sobald eine KI etwas nachsieht oder einträgt, steht es hier."), log, strom.log.length > 9 && mehr))),
   ];
 }
 
 /* --- Blog -------------------------------------------------------------------------------------- */
+
+const gesehen = new Set();  // Schritte, die der Besitzer schon vor sich hatte, klappen nicht wieder zu
 
 function blogliste(ereignisse, mitTagen = true, ganzeTage = false) {
   if (!ereignisse.length) return el("p", { class: "leer" }, "Noch nichts passiert. Sobald du oder eine KI etwas einträgt, steht es hier.");
@@ -420,16 +462,16 @@ function blogliste(ereignisse, mitTagen = true, ganzeTage = false) {
       aus.push(el("div", { class: "tagzeile" }, el("h2", { class: "tag" }, name), ganzeTage && textknopf("Ganzen Tag zurücknehmen", () => zuruecknehmen({ tag: `${j}-${m}-${t}` }, `${name === "Heute" ? "Alles von heute" : `Alles vom ${name}`} zurücknehmen?`)))); }
     const stelle = el("div");
     const titel = /„(.*)“/.exec(e.satz), davor = titel ? e.satz.slice(0, titel.index + 1) : e.satz, danach = titel ? e.satz.slice(titel.index + 1 + titel[1].length) : "";
-    aus.push(el("article", { class: "eintrag" }, wappen(e.wer), el("div", {},
+    aus.push(el("article", { class: "eintrag", "data-nr": e.id }, wappen(e.wer), el("div", {},
       el("p", {}, davor, titel && (e.pfad ? el("a", { href: wegZu(e.pfad) }, titel[1]) : titel[1]), danach),
       el("div", { class: "fuss" }, el("span", {}, tag === heute ? `${uhr} Uhr` : mitTagen ? `${uhr} Uhr` : `${tag.slice(0, 6)} ${uhr}`),
         textknopf("Was genau?", async () => { if (stelle.childElementCount) stelle.replaceChildren(); else stelle.append(await unterschied(e.id)); }),
         textknopf("Rückgängig", async () => { await aendern("rueckgaengig", { id: e.id }, "Zurückgenommen."); await zeigen(); })), stelle)));
     // Schreibt jemand viel am Stück, genügen die ersten paar. Der Rest kommt auf Wunsch.
-    if (reihe > RUHIG) { aus.at(-1).hidden = true; versteckt.push(aus.at(-1)); }
+    if (reihe > RUHIG && !gesehen.has(e.id)) { aus.at(-1).hidden = true; versteckt.push(aus.at(-1)); }
     if (!zusammen(e, nach) && versteckt.length) { const rest = versteckt.splice(0);
       if (rest.length === 1) rest[0].hidden = false;
-      else { const mehr = el("p", { class: "weitere" }, textknopf(`${rest.length} weitere Schritte von ${e.wer === "Du" ? "dir" : e.wer} zeigen`, () => { rest.forEach((r) => { r.hidden = false; }); mehr.remove(); })); aus.push(mehr); } }
+      else { const mehr = el("p", { class: "weitere" }, textknopf(`${rest.length} weitere Schritte von ${e.wer === "Du" ? "dir" : e.wer} zeigen`, () => { rest.forEach((r) => { r.hidden = false; gesehen.add(r.dataset.nr); }); mehr.remove(); })); aus.push(mehr); } }
     return aus;
   }));
 }
@@ -439,15 +481,26 @@ async function unterschied(id) {
   return el("div", { class: "aenderung" }, zeilen.length ? zeilen.map((z) => el(z.neu ? "ins" : "del", {}, z.text)) : "Am Text selbst hat sich nichts geändert, nur an Einordnung, Datum oder Verweisen.");
 }
 
+function blogNachfuehren(ort, bauen) {
+  for (const k of ort.querySelectorAll(".eintrag:not([hidden])")) gesehen.add(k.dataset.nr);
+  einreihen(ort, [bauen()].flat());
+}
+
 async function blog(wer = "") {
-  const [, { tage }] = await Promise.all([ueberblick(), rufen("tage")]);
   let anzahl = 40;
   const ort = el("div"), je = {};
+  const laden = async () => { const { ereignisse } = await rufen("verlauf", wer ? { anzahl, wer } : { anzahl });
+    blogNachfuehren(ort, () => [blogliste(ereignisse, true, !wer), ereignisse.length >= anzahl ? knopf("Ältere Einträge zeigen", async () => { anzahl += 80; await laden(); }) : ""]); };
+  nachfuehren = async ({ ereignisse }) => {
+    if (!ereignisse.some((e) => !wer || e.wer === wername(wer))) return;
+    // Wer weiter unten liest, dem soll der Text nicht unter den Augen wegrutschen.
+    if (scrollY > 260) hinweis("Es gibt neue Einträge.", "Nach oben", async () => { hinweis(); scrollTo({ top: 0, behavior: bewegt() ? "smooth" : "auto" }); await laden(); });
+    else await laden();
+  };
+  const [, { tage }] = await Promise.all([ueberblick(), rufen("tage")]);
   for (const t of tage) for (const [w, n] of Object.entries(t.je)) je[w] = (je[w] || 0) + n;
   const wahl = el("select", { class: "feld", style: "width:auto", "aria-label": "Von wem?", onchange: () => gehe(wahl.value ? `#/blog/${encodeURIComponent(wahl.value)}` : "#/blog") },
     el("option", { value: "" }, "Von allen"), Object.entries(je).sort((a, b) => b[1] - a[1]).map(([w, n]) => el("option", { value: w, selected: w === wer }, `${w === "Besitzer" ? "Von dir" : `Von ${w}`} (${n})`)));
-  const laden = async () => { const { ereignisse } = await rufen("verlauf", wer ? { anzahl, wer } : { anzahl });
-    ort.replaceChildren(blogliste(ereignisse, true, !wer), ereignisse.length >= anzahl ? knopf("Ältere Einträge zeigen", async () => { anzahl += 80; await laden(); }) : ""); };
   await laden();
   return [titelzeile("Blog", "Alles, was du und deine KIs hier eintragen, der Reihe nach. Jeden Schritt kannst du zurücknehmen, auch das Zurücknehmen.",
     el("div", { class: "knopfreihe" }, wahl, wer && wer !== "Besitzer" && je[wer] && knopf(`Alles von ${wer} zurücknehmen`, () => zuruecknehmen({ wer }, `Alles von ${wer} zurücknehmen?`)))), ort];
@@ -471,6 +524,7 @@ const zeile = (n) => el("li", {}, el("a", { href: wegZu(n.pfad) }, n.titel), el(
     n.sicherheit === "vermutung" && "nur eine Vermutung", n.archiv_grund, n.zustand === "archiviert" && n.verfaellt && `wird am ${schoen(n.verfaellt)} gelöscht`].filter(Boolean).join(", ")));
 
 async function notizen(art, wert) {
+  nachfuehren = ({ ereignisse }) => { if (ereignisse.some((e) => e.wer !== "Du")) hinweis("Bei deinen Notizen hat sich etwas geändert.", "Anzeigen", zeigen); };
   const [, karte] = await Promise.all([ueberblick(), rufen("karte")]);
   const daten = art === "suche" ? rufen("suchen", { frage: wert }) : rufen("liste", art === "archiv" ? { wahl: "archiv" } : art === "thema" ? { thema: wert } : art === "art" ? (wert === "haus" ? { wahl: "haus" } : { art: wert }) : {});
   const { notizen: gefunden } = await daten;
@@ -496,6 +550,8 @@ async function notizen(art, wert) {
 const dazu = (n) => (n.nicht_gesagt.length ? el("p", { class: "dazu" }, el("strong", {}, "Das kam von der KI dazu: "), n.nicht_gesagt.join(", ")) : null);
 
 async function notiz(pfad, ansicht = "lesen") {
+  nachfuehren = ({ ereignisse }) => { const e = ansicht !== "bearbeiten" && ereignisse.find((x) => x.pfad === pfad && x.wer !== "Du");
+    if (e) hinweis(`${e.wer} hat diese Notiz gerade geändert.`, "Neu laden", () => zeichnen(() => notiz(pfad, ansicht))); };
   const [n] = await Promise.all([rufen("notiz", { pfad }), stand ? null : ueberblick()]);
   const archiviert = n.zustand === "archiviert", haus = n.art === "haus", eingang = pfad.startsWith("01-Eingang/");
   const neu = (v) => zeichnen(() => notiz(n.pfad, v));
@@ -552,7 +608,10 @@ function bearbeiten(n, zurueck) {
 /* --- Zu klären ----------------------------------------------------------------------------------- */
 
 async function klaeren() {
+  let davor = null;
+  nachfuehren = () => { if (davor !== null && davor !== zuKlaeren()) hinweis("Hier hat sich etwas geändert.", "Anzeigen", zeigen); };
   const [{ luecken }] = await Promise.all([rufen("luecken"), ueberblick()]);
+  davor = zuKlaeren();
   const luecke = (l) => { const platz = el("div"), fertig = async () => { await rufen("luecke_weg", { frage: l.frage }); await zeigen(); };
     return el("article", { class: "fall" }, el("h3", {}, `„${l.frage}“`), el("p", { class: "klein" }, `${l.wer} hat ${seitZeit(l.zeit)} danach gesucht${l.projekt ? `, Projekt ${l.projekt}` : ""}`),
       el("div", { class: "knopfreihe" }, knopf("Antwort eintragen", () => { platz.replaceChildren(el("div", { class: "himmel", style: "margin:1rem 0 0" }, merkfeld(fertig, null, l.frage))); platz.querySelector("textarea").focus(); }), knopf("Nicht wichtig", fertig)), platz); };
@@ -717,20 +776,102 @@ function gehe(ziel) {
   if (window.bobnetBeispiel) { ortVorschau = ziel; angekommen(); } else location.hash = ziel;
 }
 
+/* --- Mitlaufen ------------------------------------------------------------------------------------------
+   Ist die Seite offen, hält sie eine Anfrage bei BobNet bereit, die erst beantwortet wird, wenn etwas passiert. Danach
+   führt sie nur nach, was sich geändert hat. Jede Seite legt in „nachfuehren“ fest, was das bei ihr bedeutet. */
+
+const pause = (ms) => new Promise((f) => setTimeout(f, ms));
+const bewegt = () => !matchMedia("(prefers-reduced-motion:reduce)").matches;
+let neueVersion = false;
+
+function hinweis(text = "", knopftext = "", tun = null) {
+  document.getElementById("neues").replaceChildren(text ? el("div", { class: "meldung" }, text, textknopf(knopftext, tun)) : "");
+}
+
+/** Tauscht eine Liste aus: Was schon dastand, bleibt samt Aufgeklapptem erhalten und rückt sanft nach. Neues obendrüber leuchtet kurz auf. */
+function einreihen(ort, teile) {
+  const nummern = (k) => [...k.querySelectorAll("[data-nr]")], fokus = ort.contains(document.activeElement) ? document.activeElement : null;
+  const alt = new Map(nummern(ort).map((k) => [k.dataset.nr, k])), oben = new Map([...alt].map(([nr, k]) => [nr, k.hidden ? null : k.getBoundingClientRect().top]));
+  const neu = document.createDocumentFragment();
+  neu.append(...teile);
+  for (const k of nummern(neu)) { const da = alt.get(k.dataset.nr); if (da) { da.hidden = k.hidden; k.replaceWith(da); } }
+  ort.replaceChildren(neu);
+  if (fokus?.isConnected) fokus.focus({ preventScroll: true });
+  if (!alt.size) return;
+  const jetzt = nummern(ort), erster = jetzt.findIndex((k) => alt.has(k.dataset.nr)), sanft = "cubic-bezier(.2,.7,.2,1)", licht = "var(--achtung)";
+  jetzt.slice(0, erster < 0 ? undefined : erster).filter((k) => !k.hidden).reverse().forEach((k, i) => {
+    const delay = Math.min(i, 6) * 140;
+    k.animate([{ opacity: 0, transform: bewegt() ? "translateY(-.8rem)" : "none" }, { opacity: 1, transform: "none" }], { duration: 480, delay, easing: sanft, fill: "backwards" });
+    const an = { backgroundColor: licht, boxShadow: `-.6rem 0 ${licht},.6rem 0 ${licht}` };
+    k.animate([an, { ...an, offset: 0.55 }, { backgroundColor: "transparent", boxShadow: "-.6rem 0 transparent,.6rem 0 transparent" }], { duration: 5000, delay, easing: "ease-out" });
+  });
+  if (bewegt()) for (const k of jetzt) { const war = oben.get(k.dataset.nr), weg_ = war === undefined || war === null || k.hidden ? 0 : war - k.getBoundingClientRect().top;
+    if (Math.abs(weg_) > 1) k.animate([{ transform: `translateY(${weg_}px)` }, { transform: "none" }], { duration: 480, easing: sanft }); }
+}
+
+/** Neue Sterne kommen außen dazu, die alten bleiben an ihrem Platz. Sonst spränge bei jedem Eintrag die halbe Karte. */
+function fortschreiben(alt, neu) {
+  const platz = new Map(alt.notizen.map((n, i) => [n[0], i])), ordnung = neu.notizen.map((n, i) => [platz.get(n[0]) ?? alt.notizen.length + i, i]).sort((a, b) => a[0] - b[0]);
+  const wohin = new Map(ordnung.map(([, i], stelle) => [i, stelle]));
+  return { ...neu, notizen: ordnung.map(([, i]) => neu.notizen[i]), linien: neu.linien.map(([a, b]) => [wohin.get(a), wohin.get(b)]) };
+}
+
+/** Liest oder ändert gerade jemand eine Notiz, leuchtet ihr Stern kurz auf. */
+function blinken(bild, z) {
+  const stern = z.pfad && bewegt() && bild.querySelector(`[data-pfad="${CSS.escape(z.pfad)}"]`), punkt = stern && stern.querySelector(".punkt");
+  if (punkt) stern.prepend(sv("circle", { class: `ring einmal ${z.art}`, cx: punkt.getAttribute("cx"), cy: punkt.getAttribute("cy"), r: 4, onanimationend: (e) => e.target.remove() }));
+}
+
+async function mitgehen(alt, neu) {
+  // Erst zu Ende bringen, was der Besitzer gerade angeklickt hat.
+  while (arbeitet || gezeichnet !== zeichnung) await pause(150);
+  const notizenNeu = alt.notizen !== neu.notizen, kannte = new Set(alt.log.map((z) => z.id));
+  let ereignisse = [];
+  if (notizenNeu) { const davor = new Set(stand?.ereignisse.map((e) => e.id)); await ueberblick(); zahlErneuern(); ereignisse = stand.ereignisse.filter((e) => !davor.has(e.id)); }
+  if (gezeichnet === zeichnung) await nachfuehren?.({ zeilen: neu.log.filter((z) => !kannte.has(z.id)), notizenNeu, ereignisse });
+}
+
+async function mitlaufen() {
+  for (let fehler = 0; ;) {
+    while (document.hidden) await new Promise((f) => document.addEventListener("visibilitychange", f, { once: true }));
+    const alt = strom, ab = new AbortController(), uhr = setTimeout(() => ab.abort(), 45000), versteckt = () => document.hidden && ab.abort(), anfang = Date.now();
+    document.addEventListener("visibilitychange", versteckt);
+    try {
+      const neu = await rufen("neues", { marke: alt?.marke || "" }, ab.signal);
+      document.body.classList.remove("ohne-verbindung");
+      strom = neu;
+      if (alt && alt.marke !== neu.marke) await mitgehen(alt, neu);
+      else if (alt && Date.now() - anfang < 2000) await pause(3000);
+      if (alt && alt.version !== neu.version) { neueVersion = true; hinweisVersion(); }
+      fehler = 0;
+      await pause(300);
+    } catch {
+      strom = alt;  // sonst ginge verloren, was gerade nicht ankam
+      if (!document.hidden) { fehler++; if (fehler > 1) document.body.classList.add("ohne-verbindung"); await pause(Math.min(30, 2 ** fehler) * 1000); }
+    } finally { clearTimeout(uhr); document.removeEventListener("visibilitychange", versteckt); }
+  }
+}
+const hinweisVersion = () => hinweis("BobNet wurde aktualisiert.", "Seite neu laden", () => location.reload());
+
 /* --- Wegweiser ----------------------------------------------------------------------------------------- */
 
 async function ueberblick() { stand = await rufen("ueberblick"); return stand; }
 
 async function zeichnen(seite) {
   const nr = ++zeichnung;
+  nachfuehren = null;
   try {
     const teile = (await seite()).flat(3).filter(Boolean);
     if (nr !== zeichnung) return;
     rahmen(weg().split("/")[1]?.replace("notiz", "notizen").replace("notizenen", "notizen") || "start");
     inhalt.replaceChildren(...teile);
+    gezeichnet = nr;
+    if (neueVersion) hinweisVersion(); else hinweis();
   } catch (f) {
     if (nr !== zeichnung) return;
     rahmen("");
+    gezeichnet = nr;
+    nachfuehren = null;
     inhalt.replaceChildren(el("h1", {}, "Das hat nicht geklappt"), el("p", { class: "leer" }, f.message), knopf("Noch einmal versuchen", zeigen), " ", el("a", { class: "knopf", href: "#/start" }, "Zur Startseite"));
   }
 }
@@ -747,4 +888,4 @@ if (window.bobnetBeispiel) addEventListener("click", (e) => { const a = e.target
 else addEventListener("hashchange", angekommen);
 let breiteVorher = innerWidth, groessenuhr;
 addEventListener("resize", () => { clearTimeout(groessenuhr); groessenuhr = setTimeout(() => { if (Math.abs(innerWidth - breiteVorher) > 60 && !inhalt.querySelector("textarea:focus,input:focus")) { breiteVorher = innerWidth; zeigen(); } }, 250); });
-zeigen();
+zeigen().finally(() => { if (!window.bobnetBeispiel) mitlaufen(); });
