@@ -1,12 +1,15 @@
 """Startet den echten Dienst und spricht mit ihm wie Claude, ChatGPT, der Besitzer und ein Fremder."""
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import os
 import re
 import secrets
+import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -82,6 +85,14 @@ def rufen(d, token, *aufrufe, beginnen=True):
 
 NOTIZ = {"titel": "Wärmepumpe steht im Keller", "kurz": "Die Wärmepumpe steht im Keller links.", "inhalt": "Sie steht links neben der Treppe.",
          "art": "geraet", "quelle": "Gespräch am 23.12.2026", "projekt": "Haushalt", "sicherheit": "aussage"}
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node fehlt")
+def test_seite_ist_lesbares_javascript():
+    """Eine Klammer zu viel, und der Besitzer sieht nur noch „BobNet wird geladen“."""
+    for datei in sorted((APP / "oberflaeche").glob("*.js")):
+        aus = subprocess.run(["node", "--check", str(datei)], capture_output=True, text=True, check=False)
+        assert aus.returncode == 0, aus.stderr
 
 
 def test_ohne_anmeldung_kommt_niemand_hinein(dienst):
@@ -625,6 +636,59 @@ def test_was_bobnet_nicht_wusste(dienst):
     assert offen() == ["Lieblingsfarbe Regenschirm"]
     dienst.seite("luecke_weg", frage="Lieblingsfarbe Regenschirm")
     assert offen() == []
+
+
+def test_ki_beantwortet_ihre_frage_spaeter(dienst):
+    """Gesucht, nichts gefunden, selbst herausgefunden, eingetragen: Die Frage verschwindet, auch wenn das länger als zehn Minuten dauert."""
+    s = dienst.seite("schluessel", name="Forscherin", rolle="schreiben")[1]["schluessel"]
+    offen = lambda: {x["frage"] for x in dienst.seite("luecken")[1]["luecken"] if x["wer"] == "Forscherin"}  # noqa: E731
+
+    def vor_einer_stunde() -> None:
+        with contextlib.closing(sqlite3.connect(dienst.wurzel / "data" / "log" / "log.db", timeout=10)) as db, db:
+            db.execute("UPDATE log SET zeit=zeit-3600 WHERE wer='Forscherin'")
+
+    def suchen(*fragen: str) -> None:
+        rufen(dienst, s, *(("suchen", {"frage": f, "projekt": "Garage"}) for f in fragen))
+        vor_einer_stunde()
+
+    notiz = {**NOTIZ, "projekt": "Garage", "wortlaut": ""}
+    suchen("Garagentor Motor Drehmoment Hersteller", "Zündkerzen Rasenmäher")
+    assert offen() == {"Garagentor Motor Drehmoment Hersteller", "Zündkerzen Rasenmäher"}
+    # Etwas anderes eingetragen: beide bleiben, und die KI erfährt einmal, wie sie eine Frage quittiert
+    anderes = {**notiz, "titel": "Werkbank: neue Platte", "kurz": "Die Werkbank hat eine neue Buchenplatte.", "inhalt": "Buche, 4 cm stark."}
+    _, da = rufen(dienst, s, ("merken", anderes))
+    assert "Zündkerzen" in da["erinnerung"] and "beantwortet" in da["erinnerung"] and len(offen()) == 2
+    # Zum Thema eingetragen, aber mit anderen Worten als gesucht: gilt als beantwortet
+    _, da = rufen(dienst, s, ("merken", {**notiz, "titel": "Antrieb fürs Garagentor", "kurz": "Der Motor am Garagentor schafft 800 N.", "inhalt": "Steht auf dem Typenschild."}))
+    assert offen() == {"Zündkerzen Rasenmäher"} and "erinnerung" not in da
+    # Ganz andere Worte: Die KI quittiert selbst, aber nur mit einer Notiz, die es gibt
+    _, n = rufen(dienst, s, ("merken", {**notiz, "titel": "Mäher: NGK BPR6ES passt", "kurz": "In den Mäher gehört NGK BPR6ES.", "inhalt": "Elektrodenabstand 0,7 mm."}))
+    assert offen() == {"Zündkerzen Rasenmäher"}
+    quittung = lambda pfad, frage: ("verwalten", {"aktion": "beantwortet", "pfad": pfad, "angaben": {"frage": frage}})  # noqa: E731
+    _, liste, ohne, falsch, fertig, nochmal = rufen(dienst, s, ("verwalten", {"aktion": "offene_fragen"}), quittung("", "Zündkerzen Rasenmäher"), quittung("03-Wissen/gibt-es-nicht.md", "Zündkerzen Rasenmäher"),
+                                                    quittung(n["pfad"], "Welche Zündkerzen braucht der Rasenmäher?"), quittung(n["pfad"], "Zündkerzen Rasenmäher"))
+    assert "Zündkerzen Rasenmäher" in {x["frage"] for x in liste["fragen"]} and "Ohne Eintrag" in ohne and "FEHLER" in falsch
+    assert (fertig["ergebnis"], fertig["frage"]) == ("quittiert", "Zündkerzen Rasenmäher") and "nicht mehr offen" in nochmal["ergebnis"] and offen() == set()
+    # Fehlt die Antwort später doch wieder, taucht die Frage wieder auf
+    rufen(dienst, s, ("suchen", {"frage": "Zündkerzen Rasenmäher", "projekt": "Garage"}))
+    assert offen() == {"Zündkerzen Rasenmäher"}
+
+
+def test_besitzer_loescht_unter_zu_klaeren(dienst):
+    """„Löschen“ geht jetzt auch ohne Umweg über das Archiv, lässt sich zurücknehmen, und die KI erfährt es."""
+    s = dienst.seite("schluessel", name="Dichterin", rolle="schreiben")[1]["schluessel"]
+    erfunden = {**NOTIZ, "projekt": "Hof", "titel": "Gartenschlauch Länge", "kurz": "Der Gartenschlauch ist 25 Meter lang.", "inhalt": "Er hängt am Schuppen.", "wortlaut": "Der Gartenschlauch hängt am Schuppen."}
+    _, n = rufen(dienst, s, ("merken", erfunden))
+    rufen(dienst, s, ("merken", {**NOTIZ, "projekt": "Hof", "titel": "Schuppen aufräumen", "kurz": "Der Schuppen wird im Frühjahr aufgeräumt.", "inhalt": "Mit Anhänger.", "gehoert_zu": [n["pfad"]]}))
+    da = lambda: [x["titel"] for x in dienst.seite("ueberblick")[1]["dazu"]]  # noqa: E731
+    assert "Gartenschlauch Länge" in da()
+    assert dienst.seite("loeschen", pfad=n["pfad"])[0] == 200 and "Gartenschlauch Länge" not in da()
+    assert dienst.seite("notiz", pfad=n["pfad"])[0] != 200 and not dienst.seite("notiz", pfad="04-Projekte/schuppen-aufraeumen.md")[1].get("gehoert_zu")
+    _, suche = rufen(dienst, s, ("suchen", {"frage": "Gartenschlauch Länge", "projekt": "Hof"}))
+    assert all(t["titel"] != "Gartenschlauch Länge" for t in suche["treffer"]) and "Gartenschlauch Länge" in suche["zurueckgenommen"]
+    schritt = next(x for x in dienst.seite("verlauf")[1]["ereignisse"] if "gelöscht" in json.dumps(x, ensure_ascii=False) and "Gartenschlauch" in json.dumps(x, ensure_ascii=False))
+    dienst.seite("rueckgaengig", id=schritt["id"])
+    assert "Gartenschlauch Länge" in da()
 
 
 def test_versteckte_anweisung_bleibt_im_eingang(dienst):

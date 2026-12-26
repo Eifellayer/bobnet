@@ -620,14 +620,15 @@ async function klaeren() {
     n.ersetzt?.length ? el("p", { class: "warnung" }, "Beim Freigeben wandert ins Archiv: ", n.ersetzt.map((x, i) => [i ? ", " : "", el("a", { href: wegZu(x.pfad) }, x.titel)])) : null,
     el("p", { class: "klein" }, `Von ${wername(n.wer) === "Du" ? "dir" : n.wer}${n.projekt ? `, Projekt ${n.projekt}` : ""}, Stand ${schoen(n.stand)}`), el("div", { class: "knopfreihe" }, knoepfe));
   const archivieren = (n) => async () => { const ganz = await rufen("notiz", { pfad: n.pfad }); await erledigen("archivieren", n, { version: ganz.version }, "Ins Archiv gelegt.")(); };
+  const loeschen = (n) => knopf("Löschen", async () => { if (await fragen("Notiz löschen?", `„${n.titel}“ verschwindet ganz, auch was daran stimmt. Über den Blog kannst du das zurücknehmen.`, "Löschen", "weg")) await erledigen("loeschen", n, {}, "Gelöscht.")(); }, "weg");
   const teile = [
     ["Wartet auf deine Freigabe", "Diese Einträge sieht noch keine KI.", stand.eingang.map((n) => fall(n, knopf("Freigeben", erledigen("uebernehmen", n, {}, "Freigegeben."), "du"), knopf("Ablehnen", erledigen("ablehnen", n, {}, "Abgelehnt."))))],
     ["Hast du das gesagt?", "Hier hat eine KI etwas dazugeschrieben, das du ihr so nicht gesagt hast. Vielleicht stimmt es, vielleicht hat sie geraten.", stand.dazu.map((n) => el("article", { class: "fall" }, el("h3", {}, el("a", { href: wegZu(n.pfad) }, n.titel)), dazu(n), el("p", { class: "klein" }, `Im Eintrag steht: ${n.kurz}`),
-      el("div", { class: "knopfreihe" }, knopf("Stimmt", erledigen("bestaetigen", n, {}, "Gut, bleibt so stehen."), "du"), el("a", { class: "knopf", href: `${wegZu(n.pfad)}/bearbeiten` }, "Stimmt nicht, ändern"))))],
-    ["Stimmt das noch?", "Länger nicht aktualisiert, könnte veraltet sein.", stand.faellig.map((n) => fall(n, knopf("Stimmt noch", erledigen("bestaetigen", n, {}, "Als aktuell bestätigt."), "du"), el("a", { class: "knopf", href: wegZu(n.pfad) }, "Ansehen"), knopf("Ins Archiv", archivieren(n))))],
+      el("div", { class: "knopfreihe" }, knopf("Stimmt", erledigen("bestaetigen", n, {}, "Gut, bleibt so stehen."), "du"), el("a", { class: "knopf", href: `${wegZu(n.pfad)}/bearbeiten` }, "Stimmt nicht, ändern"), loeschen(n))))],
+    ["Stimmt das noch?", "Länger nicht aktualisiert, könnte veraltet sein.", stand.faellig.map((n) => fall(n, knopf("Stimmt noch", erledigen("bestaetigen", n, {}, "Als aktuell bestätigt."), "du"), el("a", { class: "knopf", href: wegZu(n.pfad) }, "Ansehen"), knopf("Ins Archiv", archivieren(n)), loeschen(n)))],
     ["Kann das weg?", "Langzeitnotizen, die seit Jahren niemand geöffnet hat. Von allein wird hier nichts gelöscht.", stand.nachfragen.map((n) => fall(n, knopf("Behalten", erledigen("behalten", n, { dauerhaft: true }, "Bleibt."), "du"),
-      n.zustand === "archiviert" ? knopf("Löschen", erledigen("loeschen", n, {}, "Gelöscht."), "weg") : knopf("Ins Archiv", archivieren(n))))],
-    ["Das wusste BobNet nicht", "Danach haben deine KIs vergeblich gesucht. Trag die Antwort ein, dann wissen es ab jetzt alle. Du musst aber nicht: Was liegen bleibt, verschwindet nach einiger Zeit von selbst.", luecken.map(luecke)],
+      n.zustand === "archiviert" ? null : knopf("Ins Archiv", archivieren(n)), loeschen(n)))],
+    ["Das wusste BobNet nicht", "Danach haben deine KIs vergeblich gesucht. Findet eine von ihnen die Antwort heraus und trägt sie ein, verschwindet die Frage hier von selbst. Kennst du die Antwort, trag sie gleich hier ein.", luecken.map(luecke)],
   ].filter((t) => t[2].length);
   return [titelzeile("Zu klären", teile.length ? "Hier brauchen deine KIs ein Wort von dir." : ""), teile.length ? teile.map(([t, x, f]) => el("section", { class: "abschnitt" }, el("h2", {}, t), el("p", { class: "klein", style: "margin:-.5rem 0 .9rem" }, x), f)) : el("p", { class: "leer" }, "Alles geklärt. Wenn eine KI unsicher ist oder etwas verdächtig klingt, landet es hier.")];
 }

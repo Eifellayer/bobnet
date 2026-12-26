@@ -17,7 +17,8 @@ from typing import Any
 from pruefung import GEHEIM, geheimnis
 
 GRENZE = 50_000
-WERKZEUGE_LESEN = ("start", "suchen", "lesen", "verwalten: liste", "verwalten: dubletten", "verwalten: veraltete", "verwalten: auswertung")
+WERKZEUGE_LESEN = ("start", "suchen", "lesen", "verwalten: liste", "verwalten: dubletten", "verwalten: veraltete", "verwalten: auswertung",
+                   "verwalten: offene_fragen")
 ABLAUF = "Ablauf: "  # So beginnt der Grund, wenn eine KI einen Pflichtschritt ausgelassen hat.
 OHNE_START = f"{ABLAUF}ohne „start“"
 ATEMZUG_S = 0.7
@@ -48,6 +49,7 @@ class Logbuch:
             CREATE TABLE IF NOT EXISTS tag(tag TEXT PRIMARY KEY, daten TEXT);
             CREATE TABLE IF NOT EXISTS systemlast(zeit INTEGER PRIMARY KEY, cpu REAL, ram REAL, platte REAL, eigen_cpu REAL, eigen_ram REAL, cpu_spitze REAL);
             CREATE TABLE IF NOT EXISTS abgehakt(frage TEXT PRIMARY KEY, zeit REAL);
+            CREATE TABLE IF NOT EXISTS quittiert(frage TEXT PRIMARY KEY, zeit REAL, wer TEXT, pfad TEXT);
             CREATE TABLE IF NOT EXISTS zurueck(nr INTEGER PRIMARY KEY AUTOINCREMENT, zeit REAL, wer TEXT, titel TEXT, anlass TEXT, gesagt TEXT DEFAULT '[]');
         """)
         for z in self._x("SELECT nr, frage, grund, pfade FROM log WHERE frage!='' OR grund!='' OR pfade!='[]'"):  # aus der Zeit vor dieser Prüfung
@@ -95,6 +97,7 @@ class Logbuch:
         mit ähnlichen Worten doch noch fündig wird oder es selbst einträgt."""
         zeilen = self._x("SELECT * FROM log WHERE zeit>=? AND ergebnis='ok' ORDER BY nr", time.time() - self.suchtexte_tage * 86400)
         weg = {z["frage"] for z in self._x("SELECT frage FROM abgehakt")}
+        beantwortet = {z["frage"]: z["zeit"] for z in self._x("SELECT frage, zeit FROM quittiert")}  # sucht danach wieder jemand vergeblich, zählt es neu
         worte = lambda text: set(re.findall(r"\w{3,}", (text or "").casefold()))  # noqa: E731
         aus: dict[str, dict[str, Any]] = {}
         je_ki: dict[str, list[sqlite3.Row]] = defaultdict(list)
@@ -103,7 +106,7 @@ class Logbuch:
         for reihe in je_ki.values():
             for i, z in enumerate(reihe):
                 frage = " ".join((z["frage"] or "").split())
-                if z["werkzeug"] != "suchen" or z["woertlich"] or not frage or frage in weg:
+                if z["werkzeug"] != "suchen" or z["woertlich"] or not frage or frage in weg or z["zeit"] <= beantwortet.get(frage.casefold(), 0):
                     continue
                 treffer = set(json.loads(z["pfade"] or "[]"))
                 geklaert = any(
@@ -193,6 +196,14 @@ class Logbuch:
     def abhaken(self, frage: str) -> None:
         self._x("INSERT OR REPLACE INTO abgehakt VALUES(?,?)", " ".join(frage.split())[:300], time.time())
 
+    def quittieren(self, frage: str, wer: str, pfad: str) -> None:
+        self._x("INSERT OR REPLACE INTO quittiert VALUES(?,?,?,?)", " ".join(frage.split())[:300].casefold(), time.time(), wer[:60], pfad[:200])
+
+    def eintraege(self) -> list[dict[str, Any]]:
+        """Was KIs eingetragen oder geändert haben, so weit zurück, wie auch ihre Suchen aufgehoben werden."""
+        return [{"zeit": z["zeit"], "wer": z["wer"], "pfad": (json.loads(z["pfade"] or "[]") or [""])[0]} for z in self._x(
+            "SELECT zeit, wer, pfade FROM log WHERE zeit>=? AND ergebnis='ok' AND werkzeug IN ('merken','aendern')", time.time() - self.suchtexte_tage * 86400)]
+
     # --- Zurückgenommenes: Die KI hält es sonst weiter für gespeichert ---------------------------
 
     def zurueckgenommen(self, je: dict[str, list[str]], anlass: str, aufgehoben: str = "") -> None:
@@ -228,6 +239,7 @@ class Logbuch:
         jetzt = time.time()
         self._x("DELETE FROM zurueck WHERE zeit < ?", jetzt - ZURUECK_S)
         self._x("DELETE FROM abgehakt WHERE zeit < ?", jetzt - self.suchtexte_tage * 86400)
+        self._x("DELETE FROM quittiert WHERE zeit < ?", jetzt - self.suchtexte_tage * 86400)
         self._x("UPDATE log SET frage='' WHERE frage!='' AND zeit < ?", jetzt - self.suchtexte_tage * 86400)
         self._x("DELETE FROM log WHERE zeit < ? OR nr <= (SELECT MAX(nr) FROM log) - ?", jetzt - self.log_tage * 86400, GRENZE)
 

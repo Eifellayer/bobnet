@@ -19,6 +19,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from bilder import MAX_BYTES
 from einstellungen import INGRESS_VON, LAUF, PORT_MCP, VERSION
+from fragen import offene_fragen
 from logbuch import ABLAUF, OHNE_START, WERKZEUGE_LESEN, ZURUECK_GRUND, Logbuch
 from speicher import AKTIV, ARCHIV, EINGANG, HAUS, SUCHBAR, Ablehnung, Notiz, Speicher, als_datum, falten
 from systemlast import Systemlast
@@ -44,6 +45,7 @@ _LOG = {
     "start": ("liest die Regeln", ""), "suchen": ("sucht", ""), "lesen": ("liest", ""), "merken": ("merkt sich", ""), "aendern": ("ändert", ""),
     "bild_anhaengen": ("hängt ein Bild an", ""), "bild_hochladen": ("schickt das Bild für", ""), "projekt_melden": ("meldet, woran gearbeitet wird", ""),
     "verwalten: archivieren": ("legt", " ins Archiv"), "verwalten: umordnen": ("sortiert", " neu ein"), "verwalten: bestaetigen": ("bestätigt", ""),
+    "verwalten: beantwortet": ("beantwortet mit", " eine offene Frage"), "verwalten: offene_fragen": ("sieht nach, was BobNet noch nicht weiß", ""),
 }
 _LOG_ABSAGEN = (
     (OHNE_START, "muss erst die Regeln lesen"), (ABLAUF, "ein Schritt fehlte noch"), ("kein Recht", "darf das nicht"), ("Abgelehnt:", "von BobNet abgelehnt"),
@@ -220,17 +222,6 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, last: 
         treffer = speicher.finden(frage, 20, d.get("art") or None) if len(frage) >= 2 else []
         return {"notizen": [{**_kurz(speicher, t.notiz, t.auszug), "passt": t.woertlich} for t in treffer]}
 
-    def luecken(_: dict) -> dict:
-        """Fragen, auf die BobNet bis heute keine Antwort hat. Was inzwischen eingetragen wurde, fällt von selbst heraus."""
-        offen = []
-        for x in logbuch.luecken()[:40]:
-            treffer = speicher.finden(x["frage"], 1)
-            if not (treffer and treffer[0].woertlich):
-                offen.append(x)
-            if len(offen) == 8:
-                break
-        return {"luecken": offen}
-
     def liste(d: dict) -> dict:
         wahl = d.get("wahl")
         if wahl == "nachfragen":
@@ -376,7 +367,7 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, last: 
         "zuruecksetzen": tun(lambda d: speicher.zuruecksetzen(str(d["punkt"]), str(d["marke"]))),
         "regeln": lambda _: speicher.regeln(),
         "regeln_setzen": tun(lambda d: speicher.regeln_setzen(str(d["name"]), str(d["text"]))),
-        "luecken": luecken, "luecke_weg": tun(lambda d: logbuch.abhaken(str(d["frage"]))),
+        "luecken": lambda _: {"luecken": offene_fragen(speicher, logbuch)}, "luecke_weg": tun(lambda d: logbuch.abhaken(str(d["frage"]))),
         "code": code, "schluessel": schluessel, "statistik": statistik, "systemlast": auslastung, "haus_jetzt": tun(haus_jetzt),
         "ki_recht": tun(lambda d: zugaenge.rolle_setzen(str(d["id"]), str(d["rolle"]))),
         "freigeben": tun(lambda d: zugaenge.freigeben(str(d["gruppe"]), bool(d["ja"]))),

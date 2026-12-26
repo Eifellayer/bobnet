@@ -658,6 +658,12 @@ class Speicher:
         self.suche.messungen = [*self.suche.messungen[-199:], self.suche.letzte_ms]
         return ergebnis
 
+    def kernworte(self, frage: str) -> list[str]:
+        """Worum es in einer Frage geht, ohne Füllwörter und ohne den Namen des Besitzers. Gekürzt wie für „falten“."""
+        besitzer = [w.strip() for w in suchworte(self.einst.besitzer)]
+        worte = {w: haupt for w, haupt in _stammworte(frage).items() if w.strip() not in _ALLERWELT and not any(w.strip().startswith(b) for b in besitzer)}
+        return [w for w, haupt in worte.items() if haupt] or list(worte)
+
     def dubletten(self) -> list[tuple[Notiz, Notiz, float]]:
         """Paare, die nach Titel und Kurzfassung dasselbe meinen könnten."""
         def worte(n: Notiz) -> set[str]:
@@ -1324,10 +1330,15 @@ class Speicher:
             self._festhalten(f"Regeln geändert: {name}", "Besitzer")
 
     def loeschen(self, pfad: str) -> None:
+        """Nur der Besitzer. Im Verlauf bleibt die Notiz, dort lässt es sich zurücknehmen."""
         with self.sperre:
-            n = self.lesen(pfad, (ARCHIV,))
+            n = self.lesen(pfad, (*AKTIV, ARCHIV))
             (self.wurzel / n.pfad).unlink()
+            self._umhaengen(n.pfad, None)
             self._festhalten(f"Gelöscht: {n.titel}", "Besitzer")
+            if n.ordner != ARCHIV and (ki := str(n.kopf.get("ki") or "")) and ki != "Besitzer":  # sonst hält sie es weiter für gespeichert
+                self.bei_ruecknahme({ki: [n.titel]}, self._git("rev-parse", "HEAD").strip(), "")
+            self._index()
 
     # --- Mehreres auf einmal zurücknehmen ---------------------------------------------------------------
 

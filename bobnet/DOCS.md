@@ -48,6 +48,8 @@ Regeln stehen nicht nur auf dem Papier. Vor dem ersten Eintrag muss eine KI den 
 
 KIs dichten manchmal etwas dazu. Deshalb schicken sie beim Eintragen mit, was du gesagt hast. BobNet vergleicht das und speichert deine Worte nicht. Zahlen und Typen, die du nicht genannt hast, vermerkt es und fragt dich unter **Zu klären**. Erfundenes ohne Zahl erkennt es nicht.
 
+Unter **Zu klären** steht auch, wonach deine KIs vergeblich gesucht haben. Trägt eine KI die Antwort später ein, verschwindet die Frage von selbst. Passt der Wortlaut nicht zusammen, hakt die KI sie ab. Dafür muss sie die Notiz nennen, in der die Antwort steht.
+
 Nicht erzwingen lässt sich, dass eine KI überhaupt an BobNet denkt, alles Wichtige einträgt oder Widersprüche bemerkt.
 
 ## Zurücknehmen und sichern

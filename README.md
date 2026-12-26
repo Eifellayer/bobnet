@@ -55,7 +55,7 @@ Die KI muss BobNet dafür von sich aus aufrufen. BobNet fordert sie beim Verbind
 | Blog | Du siehst, welche KI wann was eingetragen oder geändert hat. |
 | Live-Log | Bei offener Seite siehst du deinen KIs zu: Jede Suche und jeder Eintrag erscheint sofort, neue Notizen kommen als Sternschnuppe auf die Karte. |
 | Zurücknehmen | Einen Schritt, einen ganzen Tag oder alles von einer KI, mit Vorschau. |
-| Zu klären | Hat eine KI Zahlen oder Typen dazugeschrieben, die du nicht genannt hast, fragt BobNet nach. Dort steht auch, wonach deine KIs vergeblich gesucht haben. |
+| Zu klären | Hat eine KI Zahlen oder Typen dazugeschrieben, die du nicht genannt hast, fragt BobNet nach. Falsches änderst oder löschst du gleich dort. Dort steht auch, wonach deine KIs vergeblich gesucht haben, bis eine die Antwort einträgt. |
 | Auswertung | Wie oft gesucht wird, was nicht gefunden wurde und wie viel Text an die KIs geht. |
 | Systemlast | Prozessor, Arbeitsspeicher und Speicherplatz deines Rechners und wie viel davon BobNet braucht, mit Verlauf. |
 

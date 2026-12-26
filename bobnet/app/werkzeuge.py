@@ -24,6 +24,7 @@ from mcp.types import ImageContent, TextContent, ToolAnnotations
 from pydantic import Field, ValidationError, WithJsonSchema
 
 from bilder import Annahme, BildFehler, abholen
+from fragen import EIGENE_S, offene_fragen, quittieren
 from logbuch import ABLAUF, OHNE_START, ZURUECK_GRUND, Logbuch
 from speicher import AKTIV, ARTEN, EINGANG, HAUS, REGELN, SUCHBAR, TECHNIK_ARTEN, Ablehnung, Notiz, Speicher, falten, suchworte, zerlegen
 from zugang import Zugaenge, Zugang
@@ -59,7 +60,7 @@ ChatBild = Annotated[Any, WithJsonSchema({
 
 RECHTE = {"start": 0, "suchen": 0, "lesen": 0, "merken": 1, "aendern": 2, "bild_anhaengen": 2, "projekt_melden": 2, "verwalten": 2}
 NUR_MIT_ALLEM = ("projekt_melden", "verwalten")  # nichts für KIs, die nur Technik sehen
-VERWALTEN_LESEND = ("liste", "dubletten", "veraltete", "auswertung")
+VERWALTEN_LESEND = ("liste", "dubletten", "veraltete", "auswertung", "offene_fragen")
 STUFE = {"lesen": 0, "eingang": 1, "schreiben": 2}
 DEIN_RECHT = {"lesen": "nur lesen, Eintragen hat der Besitzer dir nicht erlaubt", "eingang": "lesen und vorschlagen, der Besitzer gibt frei",
               "schreiben": "lesen und schreiben"}
@@ -118,6 +119,7 @@ class Erinnerungen:
         self.speicher, self.logbuch = speicher, logbuch
         self._zuletzt: dict[tuple[str, str, str], float] = {}
         self._absagen: Counter[int] = Counter()
+        self._gefragt: dict[tuple[str, str], float] = {}
 
     def _faellig(self, zugang: Zugang, name: str, projekt: str) -> bool:
         wo, jetzt = (zugang.id, name, projekt.casefold()), time.time()
@@ -149,6 +151,23 @@ class Erinnerungen:
             if self._faellig(zugang, name, projekt):
                 return ("Hat der Besitzer dir eben selbst etwas dazu gesagt, etwa Name, Alter, Modell oder eine Entscheidung, ist es noch nicht gespeichert. "
                         "Trag genau das jetzt mit „merken“ ein, bevor du antwortest.")
+        if name in ("merken", "aendern") and daten.get("pfad"):
+            return self._beantwortet(zugang, projekt, str(daten["pfad"]))
+        return ""
+
+    def _beantwortet(self, zugang: Zugang, projekt: str, pfad: str) -> str:
+        """Hat die KI vor einer Weile vergeblich gesucht und trägt nun etwas mit anderen Worten ein? Dann kann nur sie sagen, ob das die Antwort war."""
+        if not projekt or pfad.startswith(EINGANG) or STUFE[zugang.rolle] < RECHTE["verwalten"] or zugang.bereich == "technik":
+            return ""
+        jetzt = time.time()
+        self._gefragt = {k: z for k, z in self._gefragt.items() if jetzt - z < EIGENE_S}
+        # Was in den letzten zehn Minuten gesucht wurde, gilt mit diesem Eintrag ohnehin als geklärt.
+        for x in offene_fragen(self.speicher, self.logbuch, 3, wer=zugang.name, von=jetzt - EIGENE_S, bis=jetzt - 600, dazu=({"zeit": jetzt, "wer": zugang.name, "pfad": pfad},)):
+            wo = (zugang.id, x["frage"].casefold())
+            if x["projekt"].casefold() == projekt[:60].casefold() and wo not in self._gefragt:
+                self._gefragt[wo] = jetzt
+                return (f"Nach „{x['frage'][:120]}“ hattest du vergeblich gesucht. Steht die Antwort jetzt in BobNet, quittiere die Frage: „verwalten“ mit "
+                        "aktion=beantwortet, pfad der Notiz und angaben={\"frage\": …}. Sonst lass sie offen.")
         return ""
 
 
@@ -287,7 +306,7 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
                 ergebnis = _mit_daten(ergebnis, daten)
             if name in ("merken", "aendern", "bild_anhaengen") and daten.get("pfad"):
                 logbuch.wieder_da(zugang.name, _titel_von(speicher, {"pfad": daten["pfad"]}, roh=True))
-            if satz := erinnerungen.satz(zugang, name, werte, daten):
+            if satz := await asyncio.to_thread(erinnerungen.satz, zugang, name, werte, daten):
                 daten = {**daten, "erinnerung": satz}
                 menge["zeichen"] = len(json.dumps(daten, ensure_ascii=False))
                 ergebnis = _mit_daten(ergebnis, daten)
@@ -513,13 +532,13 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
 
     @mcp.tool(annotations=schreibend)
     async def verwalten(
-        aktion: Literal["liste", "dubletten", "veraltete", "umordnen", "bestaetigen", "archivieren", "auswertung"],
+        aktion: Literal["liste", "dubletten", "veraltete", "umordnen", "bestaetigen", "archivieren", "auswertung", "offene_fragen", "beantwortet"],
         pfad: str = "", version: str = "",
         angaben: Annotated[dict[str, Any], Field(description=(
             "liste: art, projekt, schlagwort, seite. dubletten: seite. umordnen: art, titel, schlagworte, gehoert_zu, projekt, ablauf, dauer (kurz|lang), "
-            "langzeit_grund. bestaetigen: quelle (wie geprüft). archivieren: grund. auswertung: tage"))] = {},  # noqa: B006
+            "langzeit_grund. bestaetigen: quelle (wie geprüft). archivieren: grund. auswertung: tage. beantwortet: frage, pfad = Antwort"))] = {},  # noqa: B006
     ) -> dict[str, Any]:
-        """Nur zum Aufräumen und Auswerten, wenn der Besitzer das möchte. Gelöscht wird hier nichts."""
+        """Aufräumen und Auswerten nur, wenn der Besitzer das möchte. Gelöscht wird hier nichts."""
         ki, a = ich().name, angaben
 
         def seiten(notizen: list[Notiz]) -> dict[str, Any]:
@@ -543,6 +562,15 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
                         "paare": [[{"pfad": n.pfad, "titel": n.titel, "projekt": n.kopf.get("projekt")} for n in (x, y)] for x, y, _ in paare]}
             if aktion == "auswertung":
                 return _auswertung(speicher, zugaenge, logbuch, min(90.0, max(0.05, float(a.get("tage") or 7))))
+            if aktion == "offene_fragen":
+                return {"fragen": [{"frage": x["frage"], "von": x["wer"], "projekt": x["projekt"], "am": time.strftime("%Y-%m-%d", time.localtime(x["zeit"]))}
+                                   for x in offene_fragen(speicher, logbuch, 20)]}
+            if aktion == "beantwortet":
+                if not str(a.get("frage") or "").strip() or not pfad.strip():
+                    raise Ablehnung("Nenne die Frage in „angaben“ und in „pfad“ die Notiz, in der die Antwort steht. Ohne Eintrag bleibt die Frage offen.")
+                n = speicher.lesen(pfad, (*AKTIV, HAUS))
+                frage = quittieren(speicher, logbuch, str(a["frage"]), n.pfad, ki)
+                return {"ergebnis": "quittiert", "frage": frage, "pfad": n.pfad} if frage else {"ergebnis": "Diese Frage ist nicht mehr offen, es ist nichts zu tun."}
             if aktion == "umordnen":
                 erlaubt = {"art", "titel", "schlagworte", "gehoert_zu", "projekt", "ablauf", "dauer", "langzeit_grund"}
                 if fremd := set(a) - erlaubt:

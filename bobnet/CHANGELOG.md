@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.2.17
+
+- **Zu klären:** Neben „Stimmt“ und „Stimmt nicht, ändern“ gibt es jetzt **Löschen**, ohne Umweg über das Archiv. BobNet fragt vorher nach, und über den Blog lässt es sich zurücknehmen. Die KI, von der die Notiz war, erfährt es und trägt sie nicht von sich aus wieder ein.
+- **Das wusste BobNet nicht:** Hat eine KI die Antwort herausgefunden und eingetragen, verschwindet die Frage von selbst. Das klappt jetzt auch, wenn es länger dauert, eine andere KI antwortet oder die Notiz andere Worte benutzt als die Suche. Erkennt BobNet es nicht, fragt es die KI, und sie hakt die Frage selbst ab. Sucht danach wieder jemand vergeblich, steht die Frage wieder da.
+
 ## 0.2.16
 
 - **Fernzugriff:** Nach einem Ausfall des Internets oder einem Neustart des Routers findet BobNet von selbst zurück. Bisher konnte Tailscale an der alten Verbindung hängen bleiben, dann kam keine KI mehr durch, bis du BobNet neu gestartet hast. Jetzt merkt BobNet das und verbindet sich etwa zwei Minuten, nachdem das Internet wieder da ist, neu. Deine Notizen und die offene Seite stört das nicht.
