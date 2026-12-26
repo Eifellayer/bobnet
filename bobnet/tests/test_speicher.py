@@ -161,7 +161,7 @@ def test_verfall(sp):
     assert [n.pfad for n in sp.faellige()] == [p.pfad]  # das Auffrischen verlängert nichts
     sp.selbst_bestaetigen(p.pfad)
     assert sp.faellige() == []
-    altern(p.pfad, 151)
+    altern(p.pfad, 400)
     sp._nutzung.clear()
     assert {k: v for k, v in sp.pflegen().items() if v} == {"ungenutzt": 1}
     assert {n.pfad for n in sp.alle()} == {w.pfad}
@@ -322,7 +322,7 @@ def test_kurz_und_langzeit(tmp_path):
     eig = sp.selbst_merken("Der Ersatzschlüssel liegt bei der Nachbarin.")
     ein, _ = merken(sp, titel="Wartet auf Freigabe durch Menschen", nur_eingang=True)
     assert [sp.dauer(n) for n in (kram, frisch, oft, sich, mag, eig)] == ["kurz", "kurz", "kurz", "lang", "lang", "lang"]
-    assert sp.verfaellt_am(kram) == heute + dt.timedelta(days=90) and sp.verfaellt_am(sich) is None
+    assert sp.verfaellt_am(kram) == heute + dt.timedelta(days=365) and sp.verfaellt_am(sich) is None
     for n in (kram, frisch, oft, sich, mag, eig):
         altern(n, 800)
     altern(ein, 31, "erstellt")
@@ -340,7 +340,7 @@ def test_kurz_und_langzeit(tmp_path):
 
     sp.archivieren(sich.pfad, sp.lesen(sich.pfad).version, "zum Testen", "Claude")
     for n in sp.alle("99-Archiv"):
-        altern(n, 100, "archiviert")
+        altern(n, 400, "archiviert")
     wartet = next(n for n in sp.alle("99-Archiv") if n.titel == ein.titel)
     sp.benutzt(wartet.pfad)  # im Archiv nachgelesen: die Frist beginnt neu
     assert gepflegt() == {"geloescht": 1}

@@ -21,6 +21,7 @@ from bilder import MAX_BYTES
 from einstellungen import INGRESS_VON, LAUF, PORT_MCP, VERSION
 from logbuch import ABLAUF, OHNE_START, WERKZEUGE_LESEN, ZURUECK_GRUND, Logbuch
 from speicher import AKTIV, ARCHIV, EINGANG, HAUS, SUCHBAR, Ablehnung, Notiz, Speicher, als_datum, falten
+from systemlast import Systemlast
 from zugang import BEREICHE, EINGESTELLT, ROLLEN, Zugaenge
 
 log = logging.getLogger("seite")
@@ -57,7 +58,7 @@ WARTEN_S = 20  # So lange hält die Seite eine Anfrage offen, wenn nichts passie
 OHNE_BROWSER = "Home Assistant, ohne Browser"
 HAUSGRUPPEN = {"haus:raeume": "Räume und Geräte", "haus:ablaeufe": "Automationen, Skripte und Apps"}
 SCHALTER = frozenset({"ki_recht", "ki_bereich", "ki_sperren", "ki_entfernen", "freigeben", "code", "schluessel", "zuruecksetzen", "zuruecknehmen"})
-NUR_NACHSEHEN = frozenset({"ueberblick", "suchen", "liste", "notiz", "verlauf", "karte", "unterschied", "kis", "statistik", "regeln", "punkt", "bilder", "tage", "vorschau", "luecken", "neues"})
+NUR_NACHSEHEN = frozenset({"ueberblick", "suchen", "liste", "notiz", "verlauf", "karte", "unterschied", "kis", "statistik", "regeln", "punkt", "bilder", "tage", "vorschau", "luecken", "neues", "systemlast"})
 
 
 def satz(eintrag: dict[str, str]) -> dict[str, str] | None:
@@ -153,7 +154,7 @@ class NurIngress:
         await self.app(scope, receive, send)
 
 
-def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adresse: str, endet: Callable[[], bool] = lambda: False) -> ASGIApp:
+def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, last: Systemlast, adresse: str, endet: Callable[[], bool] = lambda: False) -> ASGIApp:
     beginn = f"{time.time():.0f}"
 
     def netz() -> dict[str, str]:
@@ -306,6 +307,14 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
         return {**werte, "fremde": sum(p["anzahl"] for p in fremd), "suchtexte_tage": logbuch.suchtexte_tage, "log_tage": logbuch.log_tage,
                 "letzte": logbuch.letzte(int(d.get("letzte", 100)))}
 
+    def auslastung(d: dict) -> dict:
+        """Zuerst nur der Augenblick, denn den fragt die offene Seite alle paar Sekunden ab. Der Rest kommt auf Wunsch dazu."""
+        aus: dict[str, Any] = {"jetzt": last.jetzt()}
+        if stunden := float(d.get("stunden") or 0):
+            platz = speicher.bestand()
+            aus.update(last.verlauf(min(max(1.0, stunden), 24 * 366)), platz={k: platz[f"bytes_{k}"] for k in ("suchmodell", "suchindex", "verlauf", "notizen", "bilder")})
+        return aus
+
     def haus_jetzt(_: dict) -> None:
         if not speicher.einst.haus_uebernehmen:
             raise Ablehnung("Die Übernahme aus Home Assistant ist in den Einstellungen der App ausgeschaltet.")
@@ -355,7 +364,7 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adress
         "regeln": lambda _: speicher.regeln(),
         "regeln_setzen": tun(lambda d: speicher.regeln_setzen(str(d["name"]), str(d["text"]))),
         "luecken": luecken, "luecke_weg": tun(lambda d: logbuch.abhaken(str(d["frage"]))),
-        "code": code, "schluessel": schluessel, "statistik": statistik, "haus_jetzt": tun(haus_jetzt),
+        "code": code, "schluessel": schluessel, "statistik": statistik, "systemlast": auslastung, "haus_jetzt": tun(haus_jetzt),
         "ki_recht": tun(lambda d: zugaenge.rolle_setzen(str(d["id"]), str(d["rolle"]))),
         "freigeben": tun(lambda d: zugaenge.freigeben(str(d["gruppe"]), bool(d["ja"]))),
         "ki_bereich": tun(lambda d: zugaenge.bereich_setzen(str(d["id"]), str(d["bereich"]))),

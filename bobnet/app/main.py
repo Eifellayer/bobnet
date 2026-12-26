@@ -24,6 +24,7 @@ from logbuch import Logbuch
 from mcp_entdeckung import OAuthEntdeckung
 from seite import seite_bauen
 from speicher import HAUS, Ablehnung, Speicher
+from systemlast import Systemlast
 from werkzeuge import anleitung, bauen
 from zugang import NurSchluessel, Tor, UMFANG, Zugaenge, dienstname, vertraut
 
@@ -214,17 +215,19 @@ async def haus_beobachten(speicher: Speicher, zugaenge: Zugaenge) -> None:
         await asyncio.sleep(2)
 
 
-async def dauerlauf(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch) -> None:
+async def dauerlauf(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, last: Systemlast) -> None:
     letzte_pflege: dt.date | None = None
     naechster_stand = 0.0
     while True:
         try:
+            await asyncio.to_thread(last.messen)
             if time.monotonic() >= naechster_stand:
                 naechster_stand = time.monotonic() + 3600
                 logbuch.tagesstand(await asyncio.to_thread(speicher.bestand))
             jetzt = dt.datetime.now()
             if letzte_pflege != jetzt.date() and (letzte_pflege is None or jetzt.hour >= 4):
                 await asyncio.to_thread(logbuch.aufraeumen)
+                await asyncio.to_thread(last.aufraeumen)
                 zahl = await asyncio.to_thread(speicher.pflegen)
                 letzte_pflege = jetzt.date()
                 if any(zahl.values()):
@@ -240,6 +243,7 @@ async def laufen() -> None:
     einst = einstellungen.laden()
     zugaenge = Zugaenge(DATEN / "zugang" / "zugang.db", einst.erlaubte_dienste)
     logbuch = Logbuch(DATEN / "log" / "log.db", einst.log_tage, einst.suchtexte_tage)
+    last = Systemlast(logbuch, DATEN)
     speicher = await asyncio.to_thread(Speicher, einst)
     speicher.bei_ruecknahme = logbuch.zurueckgenommen
     speicher.bedeutungssuche_starten()
@@ -250,7 +254,7 @@ async def laufen() -> None:
     server = [
         uvicorn.Server(uvicorn.Config(mcp_app(speicher, zugaenge, logbuch, adresse), host="0.0.0.0", port=PORT_MCP, log_level="warning",
                                       access_log=False, server_header=False, timeout_graceful_shutdown=5)),
-        uvicorn.Server(uvicorn.Config(seite_bauen(speicher, zugaenge, logbuch, adresse, lambda: ende), host="0.0.0.0", port=PORT_SEITE, log_level="warning",
+        uvicorn.Server(uvicorn.Config(seite_bauen(speicher, zugaenge, logbuch, last, adresse, lambda: ende), host="0.0.0.0", port=PORT_SEITE, log_level="warning",
                                       access_log=False, server_header=False, timeout_graceful_shutdown=5)),
     ]
     for s in server:
@@ -264,7 +268,7 @@ async def laufen() -> None:
 
     for zeichen in (signal.SIGTERM, signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(zeichen, beenden)
-    hintergrund = [asyncio.create_task(dauerlauf(speicher, zugaenge, logbuch)), asyncio.create_task(haus_beobachten(speicher, zugaenge))]
+    hintergrund = [asyncio.create_task(dauerlauf(speicher, zugaenge, logbuch, last)), asyncio.create_task(haus_beobachten(speicher, zugaenge))]
     try:
         await asyncio.gather(*(s._serve() if hasattr(s, "_serve") else s.serve() for s in server))
     finally:
@@ -272,6 +276,7 @@ async def laufen() -> None:
             h.cancel()
         await asyncio.to_thread(speicher.schliessen)
         zugaenge.schliessen()
+        last.schliessen()
         logbuch.schliessen()
 
 

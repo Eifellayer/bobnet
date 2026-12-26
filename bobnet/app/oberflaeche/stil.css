@@ -6,14 +6,14 @@
   --sonne:#f2c230;--sonne-tief:#dba900;--auf-sonne:#1b2044;
   --du:#a07800;--ki:#c2335f;--haus:#2f6fd0;
   --achtung:#fff3d1;--achtung-rand:#dba900;--gefahr:#a3202f;--gefahr-grund:#fdebec;
-  --kurz:#8fb1ea;--lang:#2f5fc4;
+  --kurz:#8fb1ea;--lang:#2f5fc4;--rechner:#d9620f;--eigen:#2f5fc4;
   --rund:14px;
 }
 @media (prefers-color-scheme:dark){:root{
   --grund:#11142b;--flaeche:#1b1f3f;--mulde:#232850;--tinte:#eceefb;--leise:#a7aed2;--linie:#343b6b;--link:#a3bfff;
   --nacht:#1c2145;--du:#bf9500;--ki:#e8615a;--haus:#6a9cf0;
   --achtung:#3a3315;--achtung-rand:#bf9500;--gefahr:#ff9da5;--gefahr-grund:#43202c;
-  --kurz:#33549a;--lang:#7ea6f5;
+  --kurz:#33549a;--lang:#7ea6f5;--rechner:#d97b2b;--eigen:#5b8def;
 }}
 
 *{box-sizing:border-box}
@@ -222,6 +222,25 @@ label.zeile{display:block;font-weight:600;margin:0 0 .35rem}
 .diagramm text{fill:var(--leise);font-size:13px}
 .diagramm .saeule:hover rect,.diagramm .saeule:focus-visible rect{filter:brightness(1.12)}
 .diagramm .legende{color:var(--leise)}
+/* Systemlast */
+.lage{font-size:1.15rem;margin-bottom:1rem}
+.lage.achtung{padding:.7rem 1rem}
+.legende.hell{color:var(--leise);margin:0 0 1.6rem}
+.legende.hell svg{width:16px}
+.lasten{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2.25rem 2.5rem;margin-bottom:1.1rem}
+.lasten h2{margin-bottom:.35rem}
+.lasten .wert{margin-bottom:1rem}
+.lasten .wert span{display:block}
+.last svg{touch-action:pan-y;border-radius:6px}
+.lot line{stroke:var(--leise);stroke-width:1}
+.lot circle{stroke:var(--grund);stroke-width:2}
+.last .hinweisblase{white-space:nowrap;max-width:none}
+.last .zeile{display:flex;align-items:center;gap:.4rem}
+.last .zeile b{display:inline}
+.last .zeile i{width:.9rem;height:3px;border-radius:2px}
+.belegt li{display:flex;justify-content:space-between;gap:1rem}
+.belegt li>span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+@media (max-width:60rem){.lasten{grid-template-columns:minmax(0,1fr)}}
 .tabelle{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 th,td{text-align:left;padding:.5rem .9rem .5rem 0;border-bottom:1px solid var(--linie);vertical-align:top}

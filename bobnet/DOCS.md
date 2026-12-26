@@ -62,7 +62,7 @@ Bilder liegen neben den Notizen, nicht im Verlauf. Gelöschte Bilder sind sofort
 
 ## Kurzzeit und Langzeit
 
-Neues landet in der **Kurzzeit**. Öffnet es 90 Tage lang niemand, kommt es ins Archiv, nach weiteren 90 Tagen löscht die App es. Wird es an mehreren Tagen gebraucht, steigt es in die **Langzeit** auf.
+Neues landet in der **Kurzzeit**. Öffnet es ein Jahr lang niemand, kommt es ins Archiv, nach einem weiteren Jahr löscht die App es. Wird es an mehreren Tagen gebraucht, steigt es in die **Langzeit** auf.
 
 In der Langzeit bleiben deine eigenen Einträge, Vorlieben, Entscheidungen und alles, wofür eine KI einen guten Grund nennt. Dort löscht nur du. Nach zwei Jahren ohne Nutzung fragt BobNet nach.
 
@@ -81,6 +81,12 @@ Im Ordner `addon_configs`, Unterordner mit `bobnet` im Namen, darin `notizen` un
 ## Zusehen
 
 Lass die BobNet-Seite offen, dann siehst du deinen KIs zu. Auf der Startseite zeigt das **Live-Log** jeden Handgriff, auch Suchen und Nachlesen. Trägt eine KI etwas ein, kommt ein neuer Stern dazu und der Eintrag erscheint im Blog, ohne neu zu laden. Hast du in deinem Gerät „Bewegung reduzieren“ eingeschaltet, bleibt die Seite ruhig und aktualisiert sich trotzdem.
+
+## Systemlast
+
+Unter **Mehr** zeigt die Seite **Systemlast**, wie stark Prozessor, Arbeitsspeicher und Speicherplatz deines Home-Assistant-Rechners belegt sind und wie viel davon BobNet braucht. Die Zahlen laufen mit, solange die Seite offen ist. Darunter steht der Verlauf für den letzten Tag, die Woche, den Monat oder die letzten zwölf Monate.
+
+BobNet misst einmal pro Minute und liest dafür nur, was jede App über ihren Rechner sehen kann. Zusätzliche Rechte braucht es nicht. Wie viel andere Apps einzeln verbrauchen, kann es deshalb nicht zeigen. Ist ein Wert auf deinem System nicht zu lesen, steht dort ein Strich.
 
 ## Auswertung und Debug-Log
 

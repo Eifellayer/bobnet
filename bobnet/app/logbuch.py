@@ -44,6 +44,7 @@ class Logbuch:
                 zeichen INTEGER DEFAULT 0, zeichen_rein INTEGER DEFAULT 0);
             CREATE INDEX IF NOT EXISTS log_zeit ON log(zeit);
             CREATE TABLE IF NOT EXISTS tag(tag TEXT PRIMARY KEY, daten TEXT);
+            CREATE TABLE IF NOT EXISTS systemlast(zeit INTEGER PRIMARY KEY, cpu REAL, ram REAL, platte REAL, eigen_cpu REAL, eigen_ram REAL, cpu_spitze REAL);
             CREATE TABLE IF NOT EXISTS abgehakt(frage TEXT PRIMARY KEY, zeit REAL);
             CREATE TABLE IF NOT EXISTS zurueck(nr INTEGER PRIMARY KEY AUTOINCREMENT, zeit REAL, wer TEXT, titel TEXT, anlass TEXT, gesagt TEXT DEFAULT '[]');
         """)

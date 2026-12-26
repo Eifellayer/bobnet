@@ -310,10 +310,10 @@ function rahmen(bereich) {
       sv("path", { d: "M7 23 13 9l12 5-6 11z", fill: "none", stroke: "#8d97cf", "stroke-width": "1.6" }),
       sv("circle", { cx: 7, cy: 23, r: 3.4, fill: "#6a9cf0" }), sv("circle", { cx: 13, cy: 9, r: 3.4, fill: "#e8615a" }),
       sv("circle", { cx: 25, cy: 14, r: 4.6, fill: "#f2c230" }), sv("circle", { cx: 19, cy: 25, r: 2.6, fill: "#e8615a" })), "BobNet"),
-    el("nav", { class: "wege", "aria-label": "Hauptbereiche" }, WEGE.map(([k, name]) => el("a", { href: `#/${k}`, "aria-current": jetzt(k, bereich === "auswertung" ? "mehr" : bereich) }, name, zahl(k)))),
+    el("nav", { class: "wege", "aria-label": "Hauptbereiche" }, WEGE.map(([k, name]) => el("a", { href: `#/${k}`, "aria-current": jetzt(k, ["auswertung", "systemlast"].includes(bereich) ? "mehr" : bereich) }, name, zahl(k)))),
     el("form", { class: "kopfsuche", role: "search", onsubmit: (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (q) gehe(`#/notizen/suche/${encodeURIComponent(q)}`); } },
       el("input", { name: "q", type: "search", placeholder: "Notizen durchsuchen", "aria-label": "Notizen durchsuchen" })));
-  const unten = ["kis", "auswertung", "bilder"].includes(bereich) ? "mehr" : bereich;
+  const unten = ["kis", "auswertung", "systemlast", "bilder"].includes(bereich) ? "mehr" : bereich;
   document.getElementById("leiste").replaceChildren(...WEGE.filter((w) => w[2]).map(([k, name, d]) => el("a", { href: `#/${k}`, "aria-current": jetzt(k, unten) }, bildchen(d), name, zahl(k))));
 }
 
@@ -709,13 +709,13 @@ const schluesselort_ = () => (schluesselort = el("div"));
 
 /* --- Auswertung ------------------------------------------------------------------------------------ */
 
+const tabelle = (kopf, zeilen, zahlen = true) => el("div", { class: "tabelle" }, el("table", {}, el("thead", {}, el("tr", {}, kopf.map((k, i) => el("th", { class: i && zahlen ? "z" : null }, k)))), el("tbody", {}, zeilen.map((z) => el("tr", {}, z.map((w, i) => el("td", { class: i && zahlen ? "z" : null }, w)))))));
+
 let zeitraum = 168;
 async function auswertung() {
   const [s] = await Promise.all([rufen("statistik", { stunden: zeitraum, letzte: 100 }), ueberblick()]);
   const heute = s.taeglich.at(-1), wert = (gross, klein) => el("div", { class: "wert" }, el("strong", {}, gross), el("span", {}, klein)), zahl = (n) => (n ?? 0).toLocaleString("de-DE");
-  const groesse = (b) => (b > 1e9 ? `${(b / 1e9).toLocaleString("de-DE", { maximumFractionDigits: 1 })} GB` : b > 1e6 ? `${(b / 1e6).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round((b || 0) / 1000))} KB`);
   const tokens = s.tokens_geschaetzt.an_die_kis + s.tokens_geschaetzt.von_den_kis;
-  const tabelle = (kopf, zeilen, zahlen = true) => el("div", { class: "tabelle" }, el("table", {}, el("thead", {}, el("tr", {}, kopf.map((k, i) => el("th", { class: i && zahlen ? "z" : null }, k)))), el("tbody", {}, zeilen.map((z) => el("tr", {}, z.map((w, i) => el("td", { class: i && zahlen ? "z" : null }, w)))))));
   const nutzer = (je) => tabelle(["", "Gelesen", "Eingetragen", "Abgelehnt", "Tokens etwa"], Object.entries(je).sort((a, b) => b[1].aufrufe - a[1].aufrufe).map(([n, w]) => [n, zahl(w.gelesen), zahl(w.geschrieben), zahl(w.abgelehnt), zahl(w.tokens_geschaetzt)]));
   const haeufig = (titel, liste, leer) => el("section", { class: "abschnitt" }, el("h2", {}, titel), liste.length ? el("ul", { class: "projekte" }, liste.slice(0, 10).map(([t, n, h]) => el("li", {}, h ? el("a", { href: h }, t) : t, n > 1 ? el("span", { class: "klein" }, ` (${n} Mal)`) : ""))) : el("p", { class: "leer" }, leer));
   return [titelzeile("Auswertung", "Was BobNet bringt, was es kostet und wo es hakt.", el("select", { class: "feld", style: "width:auto", "aria-label": "Zeitraum", onchange: (e) => { zeitraum = +e.target.value; zeigen(); } },
@@ -728,7 +728,7 @@ async function auswertung() {
       el("div", {}, haeufig("Gesucht, aber nicht gefunden", s.suchen_ohne_treffer.map((x) => [x.frage, x.anzahl]), "Bisher wurde alles gefunden."), haeufig("Am häufigsten geöffnet", s.oft_geoeffnet.map((x) => [x.titel || x.pfad, x.anzahl, wegZu(x.pfad)]), "Noch hat niemand eine Notiz geöffnet."))),
     s.regeln_ausgelassen.length ? haeufig("Regeln übersprungen, BobNet hat aufgepasst", s.regeln_ausgelassen.map((x) => [`${x.wer}${x.projekt === "ohne Angabe" ? "" : `, ${x.projekt}`}: ${x.was}`, x.anzahl]), "") : null,
     el("div", { class: "zweispaltig" }, haeufig("Abgelehnt, und warum", s.ablehnungen.map((x) => [x.grund.replace(/^[^:]*: /, ""), x.anzahl]), "Es wurde nichts abgelehnt."), haeufig("Fehler", s.fehler.map((x) => [`${x.zeit}, ${x.werkzeug}: ${x.grund}`, 1]), "Keine Fehler.")),
-    heute ? el("section", { class: "abschnitt" }, el("h2", {}, "Platz auf der Platte"), el("p", {}, `Notizen ${groesse(heute.bytes_notizen)}, Verlauf ${groesse(heute.bytes_verlauf)}, Bilder ${groesse(heute.bytes_bilder)}, Suchindex ${groesse(heute.bytes_suchindex)}, Suchmodell ${groesse(heute.bytes_suchmodell)}. Frei sind noch ${groesse(heute.bytes_frei)}.`)) : null,
+    el("section", { class: "abschnitt" }, el("h2", {}, "Systemlast"), el("p", { style: "margin-bottom:.8rem" }, "Wie stark der Rechner ausgelastet ist und wie viel Platz BobNet braucht, steht auf einer eigenen Seite."), el("a", { class: "knopf", href: "#/systemlast" }, "Systemlast ansehen")),
     el("details", {}, el("summary", {}, "Debug-Log ansehen"), el("p", { class: "klein", style: "margin-bottom:.6rem" }, `Bleibt auf deinem Gerät. Suchtexte verschwinden nach ${s.suchtexte_tage} Tagen, der Rest nach ${s.log_tage}. Notiztexte stehen nie darin.`),
       tabelle(["Wann", "Wer", "Was", "Dauer", "Ergebnis"], s.letzte.map((z) => [new Date(z.zeit * 1000).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }), `${z.wer}${z.projekt ? ` (${z.projekt})` : ""}`, `${z.werkzeug}${z.frage ? `: ${z.frage}` : ""}`, `${Math.round(z.ms)} ms`, z.ergebnis === "ok" ? (z.treffer === null ? "ok" : viele(z.treffer, "Treffer", "Treffer")) : z.grund]), false))];
 }
@@ -750,6 +750,98 @@ function saeulen(tage) {
 
 /* --- Mehr ------------------------------------------------------------------------------------------- */
 
+/* --- Systemlast ------------------------------------------------------------------------------------- */
+
+/** Rechnet mit 1024, damit hier dieselben Zahlen stehen wie in Home Assistant. */
+const groesse = (b) => { if (b === null || b === undefined) return "–"; const [teil, einheit] = b >= 1024 ** 3 ? [1024 ** 3, "GB"] : b >= 1024 ** 2 ? [1024 ** 2, "MB"] : [1024, "KB"], w = Math.max(b ? 1 : 0, b / teil); return `${w.toLocaleString("de-DE", { maximumFractionDigits: einheit === "KB" || w >= 100 ? 0 : 1 })} ${einheit}`; };
+const prozent = (w) => (w === null || w === undefined || Number.isNaN(w) ? "–" : w > 0 && w < 1 ? "unter 1 %" : `${Math.round(w)} %`);
+const anteil = (teil, ganz) => (teil === null || teil === undefined || !ganz ? null : (teil / ganz) * 100);
+const uhrzeit = (d) => `${d.getHours()}${d.getMinutes() ? `:${String(d.getMinutes()).padStart(2, "0")}` : ""} Uhr`;
+
+/** Beschriftung der Zeitachse: Uhrzeiten, Wochentage, Tage oder Monate, je nachdem, wie viel Zeit zu sehen ist. */
+function zeitmarken(von, bis) {
+  const tage = (bis - von) / 86400, d = new Date(von * 1000), aus = [];
+  if (tage > 100) { for (d.setDate(1), d.setHours(0, 0, 0, 0); d / 1000 < bis; d.setMonth(d.getMonth() + (tage > 200 ? 2 : 1))) aus.push([d / 1000, d.toLocaleDateString("de-DE", { month: "short" })]); return aus; }
+  if (tage > 1.5) { const schritt = Math.ceil(tage / 7); for (d.setHours(12, 0, 0, 0); d / 1000 < bis; d.setDate(d.getDate() + schritt)) aus.push([d / 1000, tage > 8 ? d.toLocaleDateString("de-DE", { day: "numeric", month: "numeric" }) : d.toLocaleDateString("de-DE", { weekday: "short" })]); return aus; }
+  const minuten = tage > 0.6 ? 360 : tage > 0.25 ? 180 : tage > 0.1 ? 60 : tage > 0.04 ? 30 : 15;
+  for (d.setHours(0, 0, 0, 0); d / 1000 < bis; d.setMinutes(d.getMinutes() + minuten)) aus.push([d / 1000, d.getMinutes() ? `${d.getHours()}:${d.getMinutes()}` : `${d.getHours()} Uhr`]);
+  return aus;
+}
+
+/** Eine Linie für den ganzen Rechner, eine für BobNet, beide in Prozent auf derselben Achse. „punkte“: [Zeit, Rechner, BobNet, Text zum Rechner, Text zu BobNet]. */
+function lastlinien(name, punkte, schritt, breite) {
+  const h = 132, links = 46, rechts = 7, von = punkte[0][0], bis = punkte.at(-1)[0], x = (t) => links + ((t - von) / Math.max(bis - von, 1)) * (breite - links - rechts), y = (w) => h - (Math.min(w, 100) / 100) * (h - 8);
+  const wege = (i) => { const stuecke = [[]]; punkte.forEach((p, n) => { if (n && p[0] - punkte[n - 1][0] > schritt * 2.5 + 60 && stuecke.at(-1).length) stuecke.push([]); if (p[i] !== null) stuecke.at(-1).push(`${x(p[0]).toFixed(1)} ${y(p[i]).toFixed(1)}`); else if (stuecke.at(-1).length) stuecke.push([]); }); return stuecke.filter((s) => s.length > 1); };
+  const farben = [null, "var(--rechner)", "var(--eigen)"], blase = el("div", { class: "hinweisblase", hidden: true }), lot = sv("g", { class: "lot", visibility: "hidden" }), marken = zeitmarken(von, bis).filter(([t]) => x(t) >= links + 12 && x(t) <= breite - 18);
+  let bei = punkte.length - 1;
+  const zeig = (n) => { bei = Math.max(0, Math.min(punkte.length - 1, n)); const p = punkte[bei], d = new Date(p[0] * 1000), f = svg.clientWidth / breite;
+    lot.replaceChildren(sv("line", { x1: x(p[0]), x2: x(p[0]), y1: 8, y2: h }), ...[1, 2].filter((i) => p[i] !== null).map((i) => sv("circle", { cx: x(p[0]), cy: y(p[i]), r: 4.5, fill: farben[i] }))); lot.setAttribute("visibility", "visible");
+    blase.replaceChildren(el("span", {}, `${d.toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" })}, ${uhrzeit(d)}`), ...[1, 2].filter((i) => p[i] !== null).map((i) => el("span", { class: "zeile" }, el("i", { style: `background:${farben[i]}` }), el("b", {}, p[i + 2]), i === 1 ? " Rechner" : " BobNet")));
+    blase.hidden = false; blase.style.left = `${Math.max(0, Math.min(x(p[0]) * f - blase.offsetWidth / 2, svg.clientWidth - blase.offsetWidth))}px`; blase.style.top = `${-blase.offsetHeight + 4}px`; };
+  const zu = () => { blase.hidden = true; lot.setAttribute("visibility", "hidden"); };
+  const suchen = (e) => { const r = svg.getBoundingClientRect(), t = von + (((e.clientX - r.left) * (breite / r.width) - links) / (breite - links - rechts)) * (bis - von); zeig(punkte.reduce((b, p, n) => (Math.abs(p[0] - t) < Math.abs(punkte[b][0] - t) ? n : b), 0)); };
+  const letzter = punkte.at(-1), svg = sv("svg", { viewBox: `0 0 ${breite} ${h + 24}`, tabindex: 0, role: "img", "aria-label": `${name}: Verlauf in Prozent, zuletzt ${letzter[3]}, BobNet ${letzter[4]}. Mit den Pfeiltasten gehst du durch die Zeit.`,
+    onpointermove: suchen, onpointerdown: suchen, onpointerleave: zu, onfocus: () => { if (svg.matches(":focus-visible")) zeig(bei); }, onblur: zu,
+    onkeydown: (e) => { const n = { ArrowLeft: bei - 1, ArrowRight: bei + 1, Home: 0, End: punkte.length - 1 }[e.key]; if (n !== undefined) { e.preventDefault(); zeig(n); } } },
+    [0, 50, 100].map((w) => [sv("line", { x1: links, x2: breite, y1: y(w), y2: y(w), stroke: "var(--linie)" }), sv("text", { x: links - 8, y: y(w) + 4, "text-anchor": "end" }, `${w} %`)]),
+    marken.map(([t, text]) => sv("text", { x: x(t), y: h + 19, "text-anchor": "middle" }, text)),
+    wege(1).map((s) => sv("path", { d: `M${s[0].split(" ")[0]} ${h}L${s.join("L")}L${s.at(-1).split(" ")[0]} ${h}z`, fill: "var(--rechner)", "fill-opacity": 0.1 })),
+    [1, 2].map((i) => [wege(i).map((s) => sv("path", { d: `M${s.join("L")}`, fill: "none", stroke: farben[i], "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" })), letzter[i] !== null && sv("circle", { cx: x(bis), cy: y(letzter[i]), r: 4, fill: farben[i], stroke: "var(--grund)", "stroke-width": 2 })]), lot);
+  return el("div", { class: "diagramm last" }, svg, blase);
+}
+
+/** Der eine Satz, auf den es ankommt. */
+function lage(j, zuletzt) {
+  const platte = anteil(j.platte, j.platte + j.platte_frei), ram = anteil(j.ram, j.ram_gesamt), cpu = zuletzt.length ? zuletzt.reduce((s, w) => s + w, 0) / zuletzt.length : j.cpu;
+  const eng = [platte >= 95 ? `Die Platte ist fast voll, nur noch ${groesse(j.platte_frei)} sind frei.` : platte >= 85 && `Auf der Platte wird es langsam eng, ${groesse(j.platte_frei)} sind noch frei.`,
+    ram >= 92 && "Der Arbeitsspeicher ist fast voll. Dann werden Apps langsam oder stürzen ab.", cpu >= 85 && "Der Prozessor ist seit einer Weile stark ausgelastet."].filter(Boolean);
+  return el("p", { class: eng.length ? "lage achtung" : "lage" }, eng.length ? eng.join(" ") : "Alles im grünen Bereich. Der Rechner hat noch reichlich Luft.");
+}
+
+let lastStunden = 24;
+async function systemlast() {
+  const [erst] = await Promise.all([rufen("systemlast", { stunden: lastStunden }), ueberblick()]);
+  const eigenPlatte = (s) => Object.values(s.platz).reduce((a, b) => a + b, 0), kasten = el("div");
+  let s = erst, zahlen = [];
+  const teile = [
+    { name: "Prozessor", rechner: (p) => p.cpu, bob: (p) => p.eigen_cpu, texte: (p) => [prozent(p.cpu) + (p.cpu_spitze > p.cpu + 5 ? ` (höchstens ${prozent(p.cpu_spitze)})` : ""), prozent(p.eigen_cpu)],
+      satz: (j) => ["ausgelastet", `BobNet davon ${prozent(j.eigen_cpu)}`] },
+    { name: "Arbeitsspeicher", rechner: (p) => anteil(p.ram, s.jetzt.ram_gesamt), bob: (p) => anteil(p.eigen_ram, s.jetzt.ram_gesamt), texte: (p) => [groesse(p.ram), groesse(p.eigen_ram)],
+      satz: (j) => [`${groesse(j.ram)} von ${groesse(j.ram_gesamt)} belegt`, `BobNet davon ${groesse(j.eigen_ram)}`] },
+    { name: "Speicherplatz", rechner: (p) => anteil(p.platte, s.jetzt.platte + s.jetzt.platte_frei), bob: () => null, texte: (p) => [groesse(p.platte), ""],
+      satz: (j) => [`belegt, ${groesse(j.platte_frei)} sind frei`, `BobNet davon ${groesse(eigenPlatte(s))}`] }];
+  const auffrischen = (j) => zahlen.forEach((z, i) => { const [a, b] = teile[i].satz(j); z.gross.textContent = prozent(teile[i].rechner(j)); z.klein.textContent = a; z.bob.textContent = b; });
+  const malen = () => {
+    const spalten = matchMedia("(max-width:60rem)").matches ? 1 : 3, platz = inhalt.clientWidth - 2 * parseFloat(getComputedStyle(inhalt).paddingLeft), breite = Math.max(240, (platz - (spalten - 1) * 40) / spalten), punkte = s.punkte.map((p) => ({ ...p, zeit: Math.min(p.zeit + s.schritt / 2, s.jetzt.zeit) }));
+    const schluessel = (f) => sv("svg", { viewBox: "0 0 16 12", "aria-hidden": "true" }, sv("line", { x1: 1, x2: 15, y1: 6, y2: 6, stroke: f, "stroke-width": 3, "stroke-linecap": "round" }));
+    zahlen = teile.map(() => ({ gross: el("strong"), klein: el("span"), bob: el("span", { class: "bob" }) }));
+    auffrischen(s.jetzt);
+    const kurz = s.punkte.length < 3, seit = s.punkte.length && s.punkte[0].zeit > Date.now() / 1000 - lastStunden * 3600 + s.schritt * 2 ? new Date(s.punkte[0].zeit * 1000) : null;
+    kasten.replaceChildren(...[lage(s.jetzt, s.punkte.slice(-6).map((p) => p.cpu).filter((w) => w !== null)),
+      el("div", { class: "legende hell" }, el("span", {}, schluessel("var(--rechner)"), "ganzer Rechner"), el("span", {}, schluessel("var(--eigen)"), "BobNet davon")),
+      el("div", { class: "lasten" }, teile.map((t, i) => el("section", {}, el("h2", {}, t.name), el("div", { class: "wert" }, zahlen[i].gross, zahlen[i].klein, zahlen[i].bob), !kurz && lastlinien(t.name, punkte.map((p) => { const [a, b] = t.texte(p); return [p.zeit, t.rechner(p), t.bob(p), a, b]; }), s.schritt, breite)))),
+      kurz ? el("p", { class: "klein" }, "BobNet misst ab jetzt mit. In einer Viertelstunde siehst du hier den Verlauf.") : seit && el("p", { class: "klein" }, `BobNet misst seit dem ${seit.toLocaleDateString("de-DE", { day: "numeric", month: "long" })}, ${uhrzeit(seit)}.`),
+      !kurz && el("details", {}, el("summary", {}, "Alle Zahlen als Tabelle"), tabelle(["Wann", "Prozessor", "höchstens", "Arbeitsspeicher", "Speicherplatz", "BobNet: Prozessor", "BobNet: Arbeitsspeicher"], s.punkte.slice().reverse().map((p) => { const d = new Date(p.zeit * 1000); return [`${d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" })}, ${uhrzeit(d)}`, prozent(p.cpu), prozent(p.cpu_spitze), groesse(p.ram), groesse(p.platte), prozent(p.eigen_cpu), groesse(p.eigen_ram)]; })))].filter(Boolean));
+  };
+  malen();
+  // Die Zahlen laufen mit, solange die Seite offen und sichtbar ist, die Linien ziehen alle fünf Minuten nach.
+  let runde = 0, fragt = false;
+  const uhr = setInterval(async () => {
+    if (!kasten.isConnected) return clearInterval(uhr);
+    if (document.hidden || fragt) return;
+    fragt = true; runde++;
+    try {
+      if (runde >= 60 && !kasten.querySelector("details[open],.diagramm:hover,svg:focus")) { runde = 0; s = await rufen("systemlast", { stunden: lastStunden }); malen(); } else auffrischen((await rufen("systemlast")).jetzt);
+    } catch { /* Die nächste Runde versucht es wieder. Reißt die Verbindung ganz ab, sagt es das Live-Log. */ } finally { fragt = false; }
+  }, 5000);
+  const wofuer = { suchmodell: ["Suchmodell", "versteht, was gemeint ist, nicht nur das genaue Wort"], suchindex: ["Suchindex", "damit die Suche schnell ist"], verlauf: ["Verlauf", "damit sich alles zurücknehmen lässt"], notizen: ["Notizen", "das eigentliche Gedächtnis"], bilder: ["Bilder", "angehängte Fotos und Bildschirmfotos"] };
+  return [titelzeile("Systemlast", "Wie viel dein Home-Assistant-Rechner zu tun hat und was BobNet davon braucht.", el("select", { class: "feld", style: "width:auto", "aria-label": "Zeitraum", onchange: (e) => { lastStunden = +e.target.value; zeigen(); } },
+      [[24, "Letzte 24 Stunden"], [168, "Letzte 7 Tage"], [720, "Letzte 30 Tage"], [8760, "Letzte 12 Monate"]].map(([w, t]) => el("option", { value: w, selected: w === lastStunden }, t)))),
+    kasten,
+    el("section", { class: "abschnitt", style: "margin-top:2.25rem;max-width:44rem" }, el("h2", {}, "Was BobNet auf der Platte braucht"), el("ul", { class: "projekte belegt" }, Object.entries(wofuer).map(([k, [name, wozu]]) => el("li", {}, el("span", {}, el("strong", {}, name), el("span", { class: "klein" }, ` ${wozu}`)), el("span", {}, groesse(s.platz[k])))))),
+    el("p", { class: "klein" }, "Gemessen wird einmal pro Minute, und die Werte bleiben auf deinem Gerät. Nach drei Tagen fasst BobNet sie je Stunde zusammen, nach gut einem Jahr verschwinden sie.")];
+}
+
 async function mehr() {
   const [{ punkte }, regeln] = await Promise.all([rufen("verlauf", { anzahl: 1 }), rufen("regeln"), ueberblick()]);
   const h = stand.haus, name = el("input", { class: "feld", placeholder: "Name, zum Beispiel: Vor dem Testbetrieb", "aria-label": "Name des Sicherungspunkts", style: "max-width:22rem" });
@@ -757,7 +849,7 @@ async function mehr() {
     return el("details", {}, el("summary", {}, titel), el("p", { class: "klein", style: "margin-bottom:.6rem" }, text), feld, el("p", { style: "margin-top:.7rem" }, knopf("Regeln speichern", async () => { await aendern("regeln_setzen", { name: k, text: feld.value }, "Regeln gespeichert."); }, "du"))); };
   return [titelzeile("Mehr"), el("section", { class: "abschnitt nurmobil" }, el("div", { class: "knopfreihe" }, el("a", { class: "knopf", href: "#/kis" }, "KIs"), el("a", { class: "knopf", href: "#/bilder" }, "Bilder"), el("a", { class: "knopf", href: "#/notizen/archiv" }, "Archiv"))),
     el("section", { class: "abschnitt" }, el("h2", {}, "Regeln für deine KIs"), el("p", { style: "margin-bottom:.5rem" }, "Jede KI liest sie, ändern kannst nur du. Einiges setzt BobNet selbst durch: Ohne die Regeln gelesen und gesucht zu haben, kann keine KI etwas eintragen. Quelle und Sicherheit sind Pflicht, Passwörter lehnt es ab, und endgültig löschen kann keine. An anderes erinnert es im passenden Moment, der Rest liegt bei der KI. ", el("a", { href: "#/kis" }, "Wer hält sich daran?")), regel("Regeln", "Die ganze Liste", "Liest jede KI einmal pro Gespräch."), regel("Kurzregeln", "Die Kurzfassung", "Für kleinere KIs, geht bei jeder Verbindung mit.")),
-    el("section", { class: "abschnitt" }, el("h2", {}, "Auswertung"), el("p", { style: "margin-bottom:.8rem" }, "Wer BobNet nutzt, was gesucht und nicht gefunden wurde und wie viel Platz alles braucht."), el("a", { class: "knopf", href: "#/auswertung" }, "Auswertung ansehen")),
+    el("section", { class: "abschnitt" }, el("h2", {}, "Auswertung und Systemlast"), el("p", { style: "margin-bottom:.8rem" }, "Wer BobNet nutzt und was gesucht und nicht gefunden wurde. Dazu, wie stark der Rechner ausgelastet ist und wie viel Platz alles braucht."), el("div", { class: "knopfreihe" }, el("a", { class: "knopf", href: "#/auswertung" }, "Auswertung ansehen"), el("a", { class: "knopf", href: "#/systemlast" }, "Systemlast ansehen"))),
     el("section", { class: "abschnitt" }, el("h2", {}, "Sicherung"), el("p", {}, "Sichert Home Assistant deine Apps, ist BobNet mit allem dabei: Notizen, Bilder und der ganze Verlauf. Der Verlauf merkt sich nur, was sich ändert, und bleibt deshalb klein."),
       el("p", { style: "margin-top:.5rem" }, "Einzelne Schritte, ganze Tage oder alles von einer KI nimmst du im ", el("a", { href: "#/blog" }, "Blog"), " zurück. Auch das Zurücknehmen steht im Verlauf und lässt sich zurücknehmen.")),
     el("section", { class: "abschnitt" }, el("h2", {}, "Sicherungspunkte"), el("p", { style: "margin-bottom:.8rem" }, "Ein Sicherungspunkt merkt sich den ganzen Speicher. Du kannst jederzeit dorthin zurück, und auch das lässt sich wieder zurücknehmen."),
@@ -876,7 +968,7 @@ async function zeichnen(seite) {
   }
 }
 
-const SEITEN = { start: () => start(), blog, bilder, notizen, notiz, klaeren, kis, auswertung, mehr };
+const SEITEN = { start: () => start(), blog, bilder, notizen, notiz, klaeren, kis, auswertung, systemlast, mehr };
 async function zeigen() {
   const [, name = "start", ...rest] = weg().split("/");
   const teile = rest.map((t) => { try { return decodeURIComponent(t); } catch { return t; } });

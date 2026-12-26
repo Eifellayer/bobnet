@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.2.14
+
+- Neue Seite **Systemlast** unter **Mehr**: Prozessor, Arbeitsspeicher und Speicherplatz des Rechners, jeweils mit dem Anteil von BobNet. Die Zahlen laufen mit, dazu gibt es den Verlauf bis zu zwölf Monate zurück. Wird etwas knapp, steht es ganz oben. Zusätzliche Rechte braucht BobNet dafür nicht.
+- Notizen bleiben länger: Kurzzeitnotizen kommen erst nach einem Jahr ohne Nutzung ins Archiv und werden dort erst nach einem weiteren Jahr gelöscht (bisher je 90 Tage). Das gilt auch für vorhandene Notizen. **Hast du BobNet schon installiert**, bleiben deine bisherigen Werte stehen. Stell sie in den Einstellungen unter „Kurzzeit ins Archiv nach“ und „Kurzzeit löschen nach“ um.
+
 ## 0.2.13
 
 - Die offene Seite läuft von selbst mit: Trägt eine KI etwas ein, fliegt auf der Startseite ein neuer Stern an seinen Platz, und der Eintrag erscheint oben im Blog, ohne neu zu laden. Liest oder ändert eine KI eine Notiz, leuchtet ihr Stern kurz auf. Was du gerade tippst oder aufgeklappt hast, bleibt stehen.

@@ -57,6 +57,7 @@ Die KI muss BobNet dafür von sich aus aufrufen. BobNet fordert sie beim Verbind
 | Zurücknehmen | Einen Schritt, einen ganzen Tag oder alles von einer KI, mit Vorschau. |
 | Zu klären | Hat eine KI Zahlen oder Typen dazugeschrieben, die du nicht genannt hast, fragt BobNet nach. Dort steht auch, wonach deine KIs vergeblich gesucht haben. |
 | Auswertung | Wie oft gesucht wird, was nicht gefunden wurde und wie viel Text an die KIs geht. |
+| Systemlast | Prozessor, Arbeitsspeicher und Speicherplatz deines Rechners und wie viel davon BobNet braucht, mit Verlauf. |
 
 ![Zu klären: Eine KI hat „25 Meter“ dazugeschrieben, BobNet fragt nach](docs/bilder/klaeren.png)
 
@@ -77,7 +78,7 @@ Die KI muss BobNet dafür von sich aus aufrufen. BobNet fordert sie beim Verbind
 
 ### Von selbst aufräumen
 
-Neues landet in der Kurzzeit. Öffnet es 90 Tage lang niemand, kommt es ins Archiv, nach weiteren 90 Tagen wird es gelöscht. Was an mehreren Tagen gebraucht wird, bleibt in der Langzeit, ebenso deine eigenen Einträge, Vorlieben und Entscheidungen. Alle Fristen sind einstellbar.
+Neues landet in der Kurzzeit. Öffnet es ein Jahr lang niemand, kommt es ins Archiv, nach einem weiteren Jahr wird es gelöscht. Was an mehreren Tagen gebraucht wird, bleibt in der Langzeit, ebenso deine eigenen Einträge, Vorlieben und Entscheidungen. Alle Fristen sind einstellbar.
 
 ## Für wen ist das?
 

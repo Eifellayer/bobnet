@@ -750,6 +750,15 @@ def test_was_genau_zeigt_auch_listen(dienst):
     assert {"neu": True, "text": "- Milch"} in dienst.seite("unterschied", id=e[-1]["id"])[1]["zeilen"]
 
 
+def test_systemlast_auf_der_seite(dienst):
+    code, nur_jetzt = dienst.seite("systemlast")
+    assert code == 200 and set(nur_jetzt) == {"jetzt"} and nur_jetzt["jetzt"]["platte_frei"] > 0
+    ganz = dienst.seite("systemlast", stunden=24)[1]
+    assert ganz["platz"]["notizen"] > 0 and isinstance(ganz["punkte"], list) and ganz["schritt"] == 300
+    assert httpx.post(f"http://127.0.0.1:{dienst.ps}/api/systemlast", json={}, headers={"x-bobnet": "1"}, trust_env=False).status_code == 200  # nachsehen darf man auch ohne Browser
+    assert httpx.post(f"{dienst.basis}/api/systemlast", json={}, headers={"x-bobnet": "1"}, trust_env=False).status_code in (401, 404)  # am Anschluss der KIs gibt es sie nicht
+
+
 def test_offene_seite_laeuft_mit(dienst):
     """Die Seite hält eine Anfrage offen. Sie kommt erst zurück, wenn etwas passiert, dann aber gleich."""
     token = dienst.seite("schluessel", name="Zuschau-KI", rolle="schreiben")[1]["schluessel"]

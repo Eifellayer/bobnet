@@ -30,8 +30,8 @@ class Einstellungen:
     suchmodell: str = "deutsch"
     projekt_tage: int = 90
     version_tage: int = 180
-    kurz_archiv_tage: int = 90
-    kurz_loeschen_tage: int = 90
+    kurz_archiv_tage: int = 365
+    kurz_loeschen_tage: int = 365
     aufstieg_tage: int = 3
     lang_fragen_tage: int = 730
     eingang_tage: int = 30
