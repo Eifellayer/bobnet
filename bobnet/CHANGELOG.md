@@ -3,6 +3,11 @@
 ## 0.2.15
 
 - **Sicherheit:** BobNet wurde gezielt angegriffen, die gefundenen Schwachstellen sind geschlossen. Bitte aktualisieren.
+  - Geräte im eigenen Tailscale-Netz konnten sich als Home Assistant ausgeben und so deine Seite öffnen. Aus dem Internet ging das nicht.
+  - Ein neuer Zugang mit dem Namen eines entfernten sah dessen Notizen. Bildadressen galten nach dem Sperren einer KI noch bis zu zehn Minuten.
+  - Fremde KIs konnten Notizen weiter lesen, deren Freigabe du zurückgenommen hattest, wenn sie vorher etwas angehängt hatten. Beim Zusammenfassen verlor eine verborgene Notiz ihren Schutz.
+  - Passwörter in Suchen und Titeln standen im Protokoll. Auch BobNets eigene Zugangsschlüssel wurden in Notizen nicht erkannt.
+  - Ein besonderer Zeilenumbruch im Titel legte Blog und die Seite „KIs“ lahm, sehr lange Texte hielten BobNet auf, und viele Fehlversuche von außen konnten wichtige Zeilen aus dem Protokoll verdrängen.
 - Was du selbst geschrieben hast, kann keine KI mehr ersetzen oder ins Archiv legen. Schlägt sie eine neue Fassung vor, wartet diese unter **Zu klären**, bis du sie freigibst. Etwas anhängen darf sie weiterhin.
 - Unter **Zu klären** steht jetzt auch, welche Notizen beim Freigeben ins Archiv wandern.
 - Passwörter und PINs erkennt BobNet in mehr Formulierungen als bisher.
