@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.2.19
+
+- **KIs:** Kommt von außen nicht alles durch, prüft BobNet schon nach einer Minute wieder statt nach fünf. Direkt nach einem Neustart stand dort sonst länger als nötig eine Warnung.
+
 ## 0.2.18
 
 - **Das wusste BobNet nicht:** 0.2.17 ließ manche Frage zu früh verschwinden, wenn nur das Thema passte, die gesuchte Angabe aber fehlte. Jetzt verschwindet sie erst, wenn BobNet die Antwort findet oder eine KI sie abhakt.

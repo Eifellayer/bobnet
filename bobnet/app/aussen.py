@@ -64,7 +64,7 @@ class Aussenblick:
         while True:
             try:
                 stand = await self.pruefen()
-                pause = ALLE_S if stand["gut"] else NOCHMAL_S
+                pause = ALLE_S if stand["gut"] == stand["gesamt"] > 0 else NOCHMAL_S  # nach einem Start braucht ein Eingang manchmal eine Minute länger
             except Exception:  # noqa: BLE001 - die Prüfung darf den Speicher nie mitreißen
                 log.exception("Prüfung von außen fehlgeschlagen")
                 pause = ALLE_S
