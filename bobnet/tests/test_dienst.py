@@ -652,18 +652,22 @@ def test_ki_beantwortet_ihre_frage_spaeter(dienst):
         vor_einer_stunde()
 
     notiz = {**NOTIZ, "projekt": "Garage", "wortlaut": ""}
-    suchen("Garagentor Motor Drehmoment Hersteller", "Zündkerzen Rasenmäher")
-    assert offen() == {"Garagentor Motor Drehmoment Hersteller", "Zündkerzen Rasenmäher"}
-    # Etwas anderes eingetragen: beide bleiben, und die KI erfährt einmal, wie sie eine Frage quittiert
+    suchen("Garagentor Motor Hersteller")  # einzeln, sonst gälte die zweite Frage als umformuliert
+    suchen("Garagentor Fernbedienung Batterietyp", "Zündkerzen Rasenmäher")
+    alle = {"Garagentor Motor Hersteller", "Garagentor Fernbedienung Batterietyp", "Zündkerzen Rasenmäher"}
+    assert offen() == alle
+    # Etwas anderes eingetragen: alle bleiben, und die KI erfährt einmal, wie sie eine Frage quittiert
     anderes = {**notiz, "titel": "Werkbank: neue Platte", "kurz": "Die Werkbank hat eine neue Buchenplatte.", "inhalt": "Buche, 4 cm stark."}
     _, da = rufen(dienst, s, ("merken", anderes))
-    assert "Zündkerzen" in da["erinnerung"] and "beantwortet" in da["erinnerung"] and len(offen()) == 2
-    # Zum Thema eingetragen, aber mit anderen Worten als gesucht: gilt als beantwortet
-    _, da = rufen(dienst, s, ("merken", {**notiz, "titel": "Antrieb fürs Garagentor", "kurz": "Der Motor am Garagentor schafft 800 N.", "inhalt": "Steht auf dem Typenschild."}))
-    assert offen() == {"Zündkerzen Rasenmäher"} and "erinnerung" not in da
+    assert "Zündkerzen" in da["erinnerung"] and "beantwortet" in da["erinnerung"] and offen() == alle
+    # Eine andere KI trägt eine Antwort ein: Die Frage ist weg. Was zwar dasselbe Thema hat, aber darin fehlt, bleibt offen
+    andere = dienst.seite("schluessel", name="Helferin", rolle="schreiben")[1]["schluessel"]
+    rufen(dienst, andere, ("merken", {**notiz, "titel": "Garagentor: Motor", "kurz": "Der Hersteller vom Motor am Garagentor ist Beispielmann.", "inhalt": "Steht auf dem Typenschild."}))
+    assert offen() == alle - {"Garagentor Motor Hersteller"}
+    dienst.seite("luecke_weg", frage="Garagentor Fernbedienung Batterietyp")
     # Ganz andere Worte: Die KI quittiert selbst, aber nur mit einer Notiz, die es gibt
     _, n = rufen(dienst, s, ("merken", {**notiz, "titel": "Mäher: NGK BPR6ES passt", "kurz": "In den Mäher gehört NGK BPR6ES.", "inhalt": "Elektrodenabstand 0,7 mm."}))
-    assert offen() == {"Zündkerzen Rasenmäher"}
+    assert offen() == {"Zündkerzen Rasenmäher"} and "erinnerung" not in n  # gefragt wird nur einmal
     quittung = lambda pfad, frage: ("verwalten", {"aktion": "beantwortet", "pfad": pfad, "angaben": {"frage": frage}})  # noqa: E731
     _, liste, ohne, falsch, fertig, nochmal = rufen(dienst, s, ("verwalten", {"aktion": "offene_fragen"}), quittung("", "Zündkerzen Rasenmäher"), quittung("03-Wissen/gibt-es-nicht.md", "Zündkerzen Rasenmäher"),
                                                     quittung(n["pfad"], "Welche Zündkerzen braucht der Rasenmäher?"), quittung(n["pfad"], "Zündkerzen Rasenmäher"))

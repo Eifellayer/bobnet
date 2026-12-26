@@ -24,7 +24,7 @@ from mcp.types import ImageContent, TextContent, ToolAnnotations
 from pydantic import Field, ValidationError, WithJsonSchema
 
 from bilder import Annahme, BildFehler, abholen
-from fragen import EIGENE_S, offene_fragen, quittieren
+from fragen import offene_fragen, quittieren
 from logbuch import ABLAUF, OHNE_START, ZURUECK_GRUND, Logbuch
 from speicher import AKTIV, ARTEN, EINGANG, HAUS, REGELN, SUCHBAR, TECHNIK_ARTEN, Ablehnung, Notiz, Speicher, falten, suchworte, zerlegen
 from zugang import Zugaenge, Zugang
@@ -156,13 +156,13 @@ class Erinnerungen:
         return ""
 
     def _beantwortet(self, zugang: Zugang, projekt: str, pfad: str) -> str:
-        """Hat die KI vor einer Weile vergeblich gesucht und trägt nun etwas mit anderen Worten ein? Dann kann nur sie sagen, ob das die Antwort war."""
+        """Hat die KI vor einer Weile vergeblich gesucht und trägt nun etwas ein? Dann kann nur sie sagen, ob das die Antwort war."""
         if not projekt or pfad.startswith(EINGANG) or STUFE[zugang.rolle] < RECHTE["verwalten"] or zugang.bereich == "technik":
             return ""
         jetzt = time.time()
-        self._gefragt = {k: z for k, z in self._gefragt.items() if jetzt - z < EIGENE_S}
+        self._gefragt = {k: z for k, z in self._gefragt.items() if jetzt - z < 86400}
         # Was in den letzten zehn Minuten gesucht wurde, gilt mit diesem Eintrag ohnehin als geklärt.
-        for x in offene_fragen(self.speicher, self.logbuch, 3, wer=zugang.name, von=jetzt - EIGENE_S, bis=jetzt - 600, dazu=({"zeit": jetzt, "wer": zugang.name, "pfad": pfad},)):
+        for x in offene_fragen(self.speicher, self.logbuch, 3, wer=zugang.name, von=jetzt - 86400, bis=jetzt - 600):
             wo = (zugang.id, x["frage"].casefold())
             if x["projekt"].casefold() == projekt[:60].casefold() and wo not in self._gefragt:
                 self._gefragt[wo] = jetzt

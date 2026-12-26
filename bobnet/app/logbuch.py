@@ -199,11 +199,6 @@ class Logbuch:
     def quittieren(self, frage: str, wer: str, pfad: str) -> None:
         self._x("INSERT OR REPLACE INTO quittiert VALUES(?,?,?,?)", " ".join(frage.split())[:300].casefold(), time.time(), wer[:60], pfad[:200])
 
-    def eintraege(self) -> list[dict[str, Any]]:
-        """Was KIs eingetragen oder geändert haben, so weit zurück, wie auch ihre Suchen aufgehoben werden."""
-        return [{"zeit": z["zeit"], "wer": z["wer"], "pfad": (json.loads(z["pfade"] or "[]") or [""])[0]} for z in self._x(
-            "SELECT zeit, wer, pfade FROM log WHERE zeit>=? AND ergebnis='ok' AND werkzeug IN ('merken','aendern')", time.time() - self.suchtexte_tage * 86400)]
-
     # --- Zurückgenommenes: Die KI hält es sonst weiter für gespeichert ---------------------------
 
     def zurueckgenommen(self, je: dict[str, list[str]], anlass: str, aufgehoben: str = "") -> None:

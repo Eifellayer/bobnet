@@ -1,9 +1,13 @@
 # Änderungen
 
+## 0.2.18
+
+- **Das wusste BobNet nicht:** 0.2.17 ließ manche Frage zu früh verschwinden, wenn nur das Thema passte, die gesuchte Angabe aber fehlte. Jetzt verschwindet sie erst, wenn BobNet die Antwort findet oder eine KI sie abhakt.
+
 ## 0.2.17
 
 - **Zu klären:** Neben „Stimmt“ und „Stimmt nicht, ändern“ gibt es jetzt **Löschen**, ohne Umweg über das Archiv. BobNet fragt vorher nach, und über den Blog lässt es sich zurücknehmen. Die KI, von der die Notiz war, erfährt es und trägt sie nicht von sich aus wieder ein.
-- **Das wusste BobNet nicht:** Hat eine KI die Antwort herausgefunden und eingetragen, verschwindet die Frage von selbst. Das klappt jetzt auch, wenn es länger dauert, eine andere KI antwortet oder die Notiz andere Worte benutzt als die Suche. Erkennt BobNet es nicht, fragt es die KI, und sie hakt die Frage selbst ab. Sucht danach wieder jemand vergeblich, steht die Frage wieder da.
+- **Das wusste BobNet nicht:** Hat eine KI die Antwort herausgefunden und eingetragen, verschwindet die Frage von selbst. Passt der Wortlaut nicht zusammen, fragt BobNet die KI, und sie hakt die Frage selbst ab. Sucht danach wieder jemand vergeblich, steht die Frage wieder da.
 
 ## 0.2.16
 
