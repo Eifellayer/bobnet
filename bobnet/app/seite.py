@@ -164,6 +164,12 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, last: 
         except (OSError, ValueError):
             return {"zustand": "aus"}
 
+    def aussen() -> dict[str, int]:
+        try:
+            return json.loads((LAUF / "app" / "aussen.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            return {}
+
     def ereignisse(anzahl: int) -> list[dict[str, str]]:
         return [s for e in speicher.aenderungen(anzahl * 2) if (s := satz(e))][:anzahl]
 
@@ -286,7 +292,7 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, last: 
 
     def kis(_: dict) -> dict:
         return {"kis": [vars(z) for z in zugaenge.alle()], "protokoll": zugaenge.protokoll(80), "adresse": adresse,
-                "port": PORT_MCP, "netz": netz(), "eingestellt": zugaenge.eingestellt(),
+                "port": PORT_MCP, "netz": netz(), "aussen": aussen(), "eingestellt": zugaenge.eingestellt(),
                 # Wer nicht eintragen darf, hat auch nichts ausgelassen.
                 "nur_nachgesehen": [g for g in logbuch.nur_nachgesehen() if g["wer"] in {z.name for z in zugaenge.alle() if z.rolle != "lesen"}][:6],
                 "regeltreue": logbuch.regeltreue(), "rollen": ROLLEN, "bereiche": BEREICHE, "gruppen": gruppen(),

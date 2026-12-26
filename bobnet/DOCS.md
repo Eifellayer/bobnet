@@ -21,6 +21,8 @@ Claude im Web und am Handy und ChatGPT rufen BobNet über das Internet auf. Daf�
 
 Der Fernzugriff gibt nur den Anschluss für die KIs frei. Deine BobNet-Seite und Home Assistant sind darüber nicht erreichbar. Hast du schon eine eigene öffentliche Adresse mit HTTPS, trag sie stattdessen unter **Öffentliche Adresse** ein und leite sie auf Port 8765.
 
+Ob deine KIs gerade durchkommen, steht auf der Seite **KIs** unter „Kommen deine KIs von außen durch?“. Fällt das Internet aus, verbindet sich BobNet danach von selbst neu, das dauert etwa zwei Minuten. Antwortet nur ein Teil der Eingänge von Tailscale, schlägt ein Teil der Versuche fehl. Ein zweiter Versuch klappt dann meist.
+
 Programme im Heimnetz, zum Beispiel Claude Code, verbindest du mit einem Schlüssel von der Seite **KIs** und der Adresse `http://DEIN-HOME-ASSISTANT:8765/mcp`. Der Schlüssel geht dabei unverschlüsselt durchs Heimnetz.
 
 ## Wer darf was?

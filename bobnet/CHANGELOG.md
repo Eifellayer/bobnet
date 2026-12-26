@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.2.16
+
+- **Fernzugriff:** Nach einem Ausfall des Internets oder einem Neustart des Routers findet BobNet von selbst zurück. Bisher konnte Tailscale an der alten Verbindung hängen bleiben, dann kam keine KI mehr durch, bis du BobNet neu gestartet hast. Jetzt merkt BobNet das und verbindet sich etwa zwei Minuten, nachdem das Internet wieder da ist, neu. Deine Notizen und die offene Seite stört das nicht.
+- Neu auf der Seite **KIs**: „Kommen deine KIs von außen durch?“ BobNet prüft das alle fünf Minuten auf demselben Weg wie eine KI. Dort steht auch rechtzeitig, wenn die Anmeldung bei Tailscale abläuft.
+
 ## 0.2.15
 
 - **Sicherheit:** BobNet wurde gezielt angegriffen, die gefundenen Schwachstellen sind geschlossen. Bitte aktualisieren.

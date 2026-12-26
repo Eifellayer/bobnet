@@ -18,6 +18,7 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Re
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 import einstellungen
+from aussen import Aussenblick
 from bilder import MAX_BYTES, Annahme
 from einstellungen import DATEN, LAUF, PORT_MCP, PORT_SEITE, VERSION
 from logbuch import Logbuch
@@ -272,6 +273,8 @@ async def laufen() -> None:
     for zeichen in (signal.SIGTERM, signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(zeichen, beenden)
     hintergrund = [asyncio.create_task(dauerlauf(speicher, zugaenge, logbuch, last)), asyncio.create_task(haus_beobachten(speicher, zugaenge))]
+    if einst.fernzugriff and adresse and not einst.oeffentliche_adresse:
+        hintergrund.append(asyncio.create_task(Aussenblick(adresse, LAUF / "app" / "aussen.json").dauernd()))
     try:
         await asyncio.gather(*(s._serve() if hasattr(s, "_serve") else s.serve() for s in server))
     finally:

@@ -648,7 +648,7 @@ async function kis() {
         el("select", { class: "feld", style: "width:auto", "aria-label": `Was darf ${k.name}?`, onchange: (e) => nochmal("ki_recht", { id: k.id, rolle: e.target.value }, "Geändert.")().catch((f) => melden(f.message, null, true)) }, Object.entries(RECHTE).map(([r, t]) => el("option", { value: r, selected: r === k.rolle }, t))),
         knopf(k.gesperrt ? "Entsperren" : "Sperren", nochmal("ki_sperren", { id: k.id, gesperrt: !k.gesperrt }, k.gesperrt ? `${k.name} darf wieder hinein.` : `${k.name} ist ausgesperrt.`)),
         knopf("Entfernen", async () => { if (await fragen(`${k.name} entfernen?`, "Die KI muss sich danach neu verbinden. Ihre Notizen bleiben erhalten.", "Entfernen", "weg")) await nochmal("ki_entfernen", { id: k.id }, "Entfernt.")(); }, "weg")))) : el("p", { class: "leer" }, "Noch ist keine KI verbunden.")),
-    regeltreue(d),
+    erreichbar(d), regeltreue(d),
     d.nur_nachgesehen.length ? el("section", { class: "abschnitt" }, el("h2", {}, "Nachgesehen, aber nichts eingetragen"),
       el("p", { style: "margin-bottom:.6rem;max-width:66ch" }, "Das ist oft richtig so, zum Beispiel wenn du nur etwas wissen wolltest. Fehlt dir etwas, sag der KI in dem Gespräch: „Trag das in BobNet ein.“"),
       el("ul", { class: "projekte" }, d.nur_nachgesehen.map((g) => el("li", {}, el("p", {}, el("strong", {}, g.wer), g.projekt ? ` bei „${g.projekt}“` : ""),
@@ -659,6 +659,20 @@ async function kis() {
         d.eingestellt.length ? el("div", { style: "margin-top:2rem" }, el("h2", {}, "Zuletzt umgestellt oder zurückgesetzt"), el("ul", { class: "projekte" }, d.eingestellt.map((p) => el("li", {}, el("p", {}, p.ziel), el("p", { class: "klein" }, `${seitZeit(p.zeit)}, Konto: ${p.wer}`)))),
           el("p", { class: "klein" }, "Warst du das nicht, stell die Rechte hier wieder um und sperr die KI. Zurückgesetztes holst du im Blog wieder.")) : null,
         nebenbei && el("p", { class: "klein" }, `Über Home Assistant hat ${seitZeit(nebenbei.zeit)} ein Programm hier nachgesehen, zum Beispiel eine KI mit Zugriff auf deinen Server.`)))];
+}
+
+/** Kommt eine KI von außen gerade durch? BobNet prüft das alle paar Minuten auf demselben Weg wie sie. */
+function erreichbar(d) {
+  const a = d.aussen, tage = d.netz.anmeldung_bis ? Math.floor((new Date(d.netz.anmeldung_bis) - Date.now()) / 864e5) : null;
+  if (d.netz.zustand === "aus" || !d.adresse) return null;
+  const [gut, text] = !a.zeit || Date.now() / 1000 - a.zeit > 1200 || !a.gesamt ? [null, "Das ließ sich gerade nicht prüfen. Vielleicht fehlt das Internet, oder BobNet ist eben erst gestartet."]
+    : a.gut === a.gesamt ? [true, "Ja, alles in Ordnung."]
+    : a.gut ? [false, `Nur teilweise. Tailscale hat für dein BobNet ${a.gesamt} Eingänge, und ${a.gut} davon ${a.gut === 1 ? "antwortet" : "antworten"} gerade. Meldet eine KI einen Fehler, hilft meist ein zweiter Versuch. Das liegt sehr wahrscheinlich bei Tailscale und gibt sich in der Regel von selbst.`]
+    : [false, "Nein, gerade kommt von außen nichts an. BobNet versucht selbst, die Verbindung wiederherzustellen."];
+  return el("section", { class: "abschnitt" }, el("h2", {}, "Kommen deine KIs von außen durch?"), el("p", { class: gut === false ? "achtung" : null, style: "max-width:66ch" }, text),
+    gut !== null && el("p", { class: "klein", style: "margin-top:.4rem" }, `Zuletzt geprüft ${seitZeit(a.zeit)}.`),
+    tage !== null && tage < 30 && el("p", { class: "achtung", style: "max-width:66ch" }, tage < 0 ? "Die Anmeldung bei Tailscale ist abgelaufen. " : `Die Anmeldung bei Tailscale läuft in ${viele(tage, "Tag", "Tagen")} ab. `, "Ohne sie kommen deine KIs nicht mehr durch. ",
+      el("a", { href: "https://login.tailscale.com/admin/machines", target: "_blank", rel: "noopener noreferrer" }, "Bei Tailscale verlängern")));
 }
 
 /** Wer hält sich an die Regeln? Nur, was das Protokoll belegt. */

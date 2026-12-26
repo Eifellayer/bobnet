@@ -9,9 +9,11 @@ import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from einstellungen import DATEN, KONFIG, LAUF, PORT_MCP, laden
@@ -69,11 +71,56 @@ class Hausleser:
             melden("Letzter Leselauf bei Home Assistant war nicht erfolgreich, neuer Versuch läuft")
 
 
+def internet_da() -> bool:
+    """Kommt eine frische Verbindung zu Tailscale zustande? Nur anklopfen, nichts lesen, denn dieser Prozess läuft als root."""
+    try:
+        socket.create_connection(("controlplane.tailscale.com", 443), 5).close()
+        return True
+    except OSError:
+        return False
+
+
+class Waechter:
+    """Merkt, wenn Tailscale nach einem Ausfall nicht von selbst zurückkommt, und sagt, wann ein Neustart dran ist.
+
+    Startet der Router neu, hängt Tailscale oft an der alten, toten Verbindung fest und hält sich trotzdem für gesund
+    (github.com/tailscale/tailscale/issues/12021). Ein neuer Prozess verbindet sich sofort. Ohne Internet hilft er nicht, darum erst dann.
+    """
+
+    GEDULD_S, PAUSE_S, PAUSE_MAX_S = 90, 600, 3600
+
+    def __init__(self, internet: Callable[[], bool] = internet_da, uhr: Callable[[], float] = time.monotonic) -> None:
+        self.internet, self.uhr = internet, uhr
+        self.seit: float | None = None
+        self.gesund_seit: float | None = None
+        self.fruehestens, self.pause = 0.0, self.PAUSE_S
+
+    def neustart_noetig(self, verbunden: bool, stumm: bool = False) -> bool:
+        """„verbunden“: Tailscale steht mit seiner Zentrale in Verbindung. „stumm“: Von außen antwortet trotzdem kein Eingang."""
+        jetzt = self.uhr()
+        if verbunden and not stumm:
+            self.seit, self.gesund_seit = None, jetzt if self.gesund_seit is None else self.gesund_seit
+            if jetzt - self.gesund_seit > self.PAUSE_MAX_S:
+                self.pause = self.PAUSE_S
+            return False
+        self.gesund_seit = None
+        if not self.internet():
+            self.seit = None
+            return False
+        self.seit = jetzt if self.seit is None else self.seit
+        if jetzt - self.seit < self.GEDULD_S or jetzt < self.fruehestens:
+            return False
+        # Hilft es nicht, liegt es woanders. Dann immer seltener, damit BobNet nicht dauernd neu verbindet.
+        self.seit, self.fruehestens, self.pause = None, jetzt + self.pause, min(self.pause * 2, self.PAUSE_MAX_S)
+        return True
+
+
 class Netz:
     """Eigener Tailscale-Knoten, der nur den MCP-Anschluss per Funnel freigibt."""
 
-    def __init__(self, name: str) -> None:
-        self.name, self.prozess, self.stand = name, None, {}
+    def __init__(self, name: str, waechter: Waechter | None = None) -> None:
+        self.name, self.prozess, self.adresse = name, None, ""
+        self.waechter, self.aussen = waechter or Waechter(), LAUF / "app" / "aussen.json"
         self.freigegeben = False
         self.versuch = 0.0
 
@@ -85,7 +132,40 @@ class Netz:
             teile = [t.decode("utf-8", "replace") if isinstance(t, bytes) else t or "" for t in (fehler.stdout, fehler.stderr)]
             return 124, "".join(teile)
 
+    def _stumm(self) -> bool:
+        """Hat der Speicher zweimal hintereinander gesehen, dass von außen gar nichts ankommt? Alte Angaben zählen nicht."""
+        try:
+            # Die Datei gehört dem Speicher. Darum keinem Link folgen, nie auf ein Gegenüber warten und nur wenig lesen.
+            griff = os.open(self.aussen, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                blick = json.loads(os.read(griff, 400))
+            finally:
+                os.close(griff)
+            return int(blick["stumm"]) >= 2 and time.time() - float(blick["zeit"]) < 300
+        except (OSError, ValueError, KeyError, TypeError, OverflowError):
+            return False
+
+    def beenden(self) -> None:
+        if self.prozess and self.prozess.poll() is None:
+            self.prozess.terminate()
+            try:
+                self.prozess.wait(10)
+            except subprocess.TimeoutExpired:
+                self.prozess.kill()
+                self.prozess.wait(10)
+
     def pruefen(self) -> dict[str, str]:
+        neu = self._pruefen()
+        if self.haengt:
+            grund = "von außen kommt nichts an" if self.verbunden else "keine Verbindung zu Tailscale"
+            melden(f"Fernzugriff hängt ({grund}), obwohl das Internet da ist. Tailscale wird neu gestartet")
+            self.beenden()
+            self.aussen.unlink(missing_ok=True)
+            neu = self._pruefen()
+        return neu
+
+    def _pruefen(self) -> dict[str, str]:
+        self.haengt = self.verbunden = False
         if self.prozess is None or self.prozess.poll() is not None:
             ablage = DATEN / "tailscale"
             for ordner in (ablage, SOCKET.parent):
@@ -102,15 +182,21 @@ class Netz:
         except ValueError:
             stand = {}
         zustand = stand.get("BackendState", "")
+        self.verbunden = zustand == "Running" and stand.get("Self", {}).get("Online") is not False
+        if zustand in ("Running", "Starting", "NoState", ""):  # sonst fehlt eine Anmeldung, die kann nur der Besitzer geben
+            self.haengt = self.waechter.neustart_noetig(self.verbunden, self._stumm())
         if zustand == "Running":
-            adresse = "https://" + str(stand.get("Self", {}).get("DNSName", "")).rstrip(".")
+            selbst, bisher = stand.get("Self", {}), self.adresse
+            self.adresse = adresse = "https://" + str(selbst.get("DNSName", "")).rstrip(".")
             if not self.freigegeben:
                 code, text = self._cli("funnel", "--bg", "--yes", str(PORT_MCP), zeit=25)
                 self.freigegeben = code == 0
                 if not self.freigegeben:
                     link = re.search(r"https://\S+", text)
+                    if not link and bisher:  # war schon freigegeben, Tailscale ist nur noch nicht so weit
+                        return {"zustand": "startet", "link": "", "adresse": bisher}
                     return {"zustand": "freigabe", "link": link.group() if link else "", "meldung": text.strip()[:300]}
-            return {"zustand": "an", "adresse": adresse}
+            return {"zustand": "an", "adresse": adresse, "anmeldung_bis": str(selbst.get("KeyExpiry") or "")}
         if zustand in ("NeedsLogin", "Stopped", "NoState", "") and time.time() - self.versuch > 60:
             self.versuch = time.time()
             self._cli("up", f"--hostname={self.name}", "--accept-dns=false", "--accept-routes=false", "--timeout=8s", zeit=15)
@@ -119,7 +205,11 @@ class Netz:
                 stand = json.loads(text)
             except ValueError:
                 stand = {}
-        return {"zustand": "anmelden" if stand.get("AuthURL") else "startet", "link": stand.get("AuthURL", "")}
+        if stand.get("AuthURL"):
+            self.adresse = ""
+            return {"zustand": "anmelden", "link": stand["AuthURL"]}
+        # Die Adresse bleibt dieselbe, während Tailscale neu startet. Fiele sie weg, müsste auch der Speicher zweimal neu starten.
+        return {"zustand": "startet", "link": "", **({"adresse": self.adresse} if self.adresse else {})}
 
 
 def main() -> int:
@@ -177,7 +267,7 @@ def main() -> int:
                 time.sleep(min(2 ** abstuerze, 30))
             dienst, laeuft_seit = starten([sys.executable, "-u", str(Path(__file__).with_name("main.py"))], APP), time.time()
         if time.time() >= naechste:
-            naechste = time.time() + (15 if netz and stand["zustand"] != "an" else 60)
+            naechste = time.time() + (15 if netz and (stand["zustand"] != "an" or not netz.verbunden) else 60)
             besitz(KONFIG, APP)
             if netz:
                 neu = netz.pruefen()
