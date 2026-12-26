@@ -154,7 +154,6 @@ class Erinnerungen:
 
 def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, annahme: Annahme | None = None, adresse: str = "") -> FastMCP:
     pflicht, erinnerungen, annahme = Pflichtschritte(speicher, logbuch), Erinnerungen(speicher, logbuch), annahme or Annahme()
-    nachgefragt: dict[tuple[str, str, str], float] = {}  # eigene Einträge des Besitzers, die eine KI ersetzen wollte
 
     def ich() -> Zugang:
         token = get_access_token()
@@ -170,7 +169,8 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
         if zugang.bereich != "technik":
             return None
         frei = zugaenge.freigaben()
-        return lambda n: speicher.technisch(n) and (speicher.gruppe(n) in frei or n.kopf.get("ki") == zugang.name)
+        return lambda n: speicher.technisch(n) and (
+            speicher.gruppe(n) in frei or (n.kopf.get("ki") == zugang.name and n.kopf.get("zugang") == zugang.id))  # selbst angelegt und seither von niemandem sonst geändert
 
     def holen(zugang: Zugang, pfad: str) -> Notiz:
         """Öffnet eine Notiz, auch wenn die KI ihren Titel nennt. Was sie nicht sehen darf, gibt es für sie nicht."""
@@ -432,7 +432,7 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
             n, ergebnis = speicher.merken(
                 titel=titel, kurz=kurz, inhalt=inhalt, art=art, quelle=quelle, sicherheit=sicherheit, ki=zugang.name, ablauf=ablauf or None,
                 schlagworte=schlagworte, gehoert_zu=gehoert_zu, ersetzt=ersetzt, projekt=projekt, trotzdem_neu=trotzdem_neu,
-                langzeit_grund=langzeit_grund, nur_eingang=zugang.rolle == "eingang", sicht=sehen, wortlaut=wortlaut)
+                langzeit_grund=langzeit_grund, nur_eingang=zugang.rolle == "eingang", sicht=sehen, wortlaut=wortlaut, zugang=zugang.id)
             satz = "Zur Freigabe vorgelegt" if n.ordner == EINGANG else "Gespeichert"
             return {"ergebnis": ergebnis, "bestaetigung": _bestaetigung(satz, n), "pfad": n.pfad, "version": n.version, "dauer": speicher.dauer(n),
                     "verfaellt_ungenutzt_am": str(speicher.verfaellt_am(n) or "nie"), **_dazugeschrieben(n), **({"ohne_suche": True} if ohne_suche else {})}
@@ -452,13 +452,11 @@ def bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, auth: Any, a
         def arbeit() -> dict[str, Any]:
             alt, ki = holen(zugang, pfad), zugang.name
             ziel, von = alt.pfad, str(alt.kopf.get("ki") or "Besitzer")
-            if modus == "ersetzen" and (von == "Besitzer" or alt.kopf.get("quelle") == "Selbst eingetragen"):
-                # Was der Besitzer selbst geschrieben hat, überschreibt keine KI im Vorbeigehen.
-                frage = (zugang.id, ziel, version)
-                if time.time() - nachgefragt.get(frage, 0) > 1800:
-                    nachgefragt[frage] = time.time()
-                    raise Ablehnung(f"Noch nichts geändert. „{alt.titel}“ hat der Besitzer selbst geschrieben. Will er genau diese neue Fassung, "
-                                    "schick denselben Aufruf noch einmal. Sonst frag ihn, oder nutze modus=ergaenzen.")
+            if modus == "ersetzen" and speicher.vom_besitzer(alt):
+                n = speicher.neufassung_vorlegen(ziel, version, text, kurz, quelle, ki, wortlaut, zugang.id)
+                return {"ergebnis": "wartet auf Freigabe, noch nichts geändert", "pfad": n.pfad,
+                        "bestaetigung": f"„{alt.titel}“ hat der Besitzer selbst geschrieben. Deine Fassung gilt erst, wenn er sie auf der BobNet-Seite unter „Zu klären“ freigibt. "
+                                        "Sag ihm das in einem Satz. Etwas anhängen geht sofort mit modus=ergaenzen."}
             neue_kurzfassung = bool(kurz.strip()) and " ".join(kurz.split()) != alt.kopf.get("kurz")
             if modus == "ergaenzen" and len(falten(text)) > 12 and falten(text) in falten(alt.inhalt) and not neue_kurzfassung:
                 return {"ergebnis": "unverändert", "bestaetigung": f"Das steht schon in „{alt.titel}“, es war nichts zu tun.", "pfad": ziel, "version": alt.version}

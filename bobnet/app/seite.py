@@ -47,7 +47,7 @@ _LOG = {
 }
 _LOG_ABSAGEN = (
     (OHNE_START, "muss erst die Regeln lesen"), (ABLAUF, "ein Schritt fehlte noch"), ("kein Recht", "darf das nicht"), ("Abgelehnt:", "von BobNet abgelehnt"),
-    (ZURUECK_GRUND, "das hattest du zurückgenommen"), ("Obergrenze", "zu viel auf einmal"), ("Noch nichts geändert.", "der Eintrag ist von dir"),
+    (ZURUECK_GRUND, "das hattest du zurückgenommen"), ("Obergrenze", "zu viel auf einmal"), ("Nur der Besitzer:", "der Eintrag ist von dir"),
 )
 WARTEN_S = 20  # So lange hält die Seite eine Anfrage offen, wenn nichts passiert. Dann fragt sie neu.
 
@@ -121,6 +121,7 @@ def _kurz(speicher: Speicher, n: Notiz, auszug: str = "") -> dict[str, Any]:
         "art": n.art or "wissen", "stand": str(als_datum(n.kopf.get("stand")) or n.geaendert), "wer": str(n.kopf.get("ki") or ""),
         "projekt": str(n.kopf.get("projekt") or ""), "zustand": speicher.zustand(n), "faellig": str(faellig) if faellig else "",
         "bilder": len(n.bilder), "dauer": speicher.dauer(n), "verfaellt": str(speicher.verfaellt_am(n) or ""), "sicherheit": str(n.kopf.get("sicherheit") or ""), "warnung": str(n.kopf.get("warnung") or ""), "auszug": auszug,
+        "ersetzt": speicher.ersetzt_dann(n),
         "nicht_gesagt": [str(x) for x in n.kopf.get("nicht_gesagt") or []],
         "archiv_grund": re.sub(r"ersetzt durch .*", "durch eine neuere Notiz ersetzt", str(n.kopf.get("archiv_grund") or "")),
     }
@@ -330,6 +331,12 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, last: 
             return {"pfad": ergebnis} if isinstance(ergebnis, str) else {"ok": True}
         return f
 
+    def ki_entfernen(d: dict) -> None:
+        ki = zugaenge.holen(str(d["id"]))
+        zugaenge.entfernen(str(d["id"]))
+        if ki:
+            logbuch.vergessen(ki.name)
+
     def code(d: dict) -> dict:
         wert, sekunden = zugaenge.code_erzeugen(str(d["rolle"]), str(d.get("bereich") or "alles"), bool(d.get("andere")))
         return {"code": wert, "minuten": sekunden // 60}
@@ -369,7 +376,7 @@ def seite_bauen(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, last: 
         "freigeben": tun(lambda d: zugaenge.freigeben(str(d["gruppe"]), bool(d["ja"]))),
         "ki_bereich": tun(lambda d: zugaenge.bereich_setzen(str(d["id"]), str(d["bereich"]))),
         "ki_sperren": tun(lambda d: zugaenge.sperren(str(d["id"]), bool(d["gesperrt"]))),
-        "ki_entfernen": tun(lambda d: zugaenge.entfernen(str(d["id"]))),
+        "ki_entfernen": tun(ki_entfernen),
     }
 
     def schaltung(name: str, d: dict) -> str:

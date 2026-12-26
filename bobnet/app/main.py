@@ -140,6 +140,8 @@ def mcp_app(speicher: Speicher, zugaenge: Zugaenge, logbuch: Logbuch, adresse: s
         if not (eintrag := annahme.nehmen(marke)):
             return JSONResponse({"fehler": "Diese Adresse ist abgelaufen oder schon benutzt. Hol dir mit „bild_anhaengen“ eine neue."}, 404)
         pfad, was, ki, _ = eintrag
+        if not any(z.name == ki and z.rolle == "schreiben" and not z.gesperrt for z in zugaenge.alle()):
+            return JSONResponse({"fehler": "Dieser Zugang ist gesperrt."}, 403)  # inzwischen gesperrt, entfernt oder nur noch lesend
         anfang, antwort = time.perf_counter(), {}
         try:
             if request.headers.get("content-type", "").startswith("multipart/form-data"):
@@ -254,7 +256,8 @@ async def laufen() -> None:
     server = [
         uvicorn.Server(uvicorn.Config(mcp_app(speicher, zugaenge, logbuch, adresse), host="0.0.0.0", port=PORT_MCP, log_level="warning",
                                       access_log=False, server_header=False, timeout_graceful_shutdown=5)),
-        uvicorn.Server(uvicorn.Config(seite_bauen(speicher, zugaenge, logbuch, last, adresse, lambda: ende), host="0.0.0.0", port=PORT_SEITE, log_level="warning",
+        # proxy_headers=False: Sonst glaubt uvicorn einem Aufruf aus dem eigenen Container, zum Beispiel über Tailscale, jede behauptete Herkunft.
+        uvicorn.Server(uvicorn.Config(seite_bauen(speicher, zugaenge, logbuch, last, adresse, lambda: ende), host="0.0.0.0", port=PORT_SEITE, log_level="warning", proxy_headers=False,
                                       access_log=False, server_header=False, timeout_graceful_shutdown=5)),
     ]
     for s in server:

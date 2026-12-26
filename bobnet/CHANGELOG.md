@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.2.15
+
+- **Sicherheit:** BobNet wurde gezielt angegriffen, die gefundenen Schwachstellen sind geschlossen. Bitte aktualisieren.
+- Was du selbst geschrieben hast, kann keine KI mehr ersetzen oder ins Archiv legen. Schlägt sie eine neue Fassung vor, wartet diese unter **Zu klären**, bis du sie freigibst. Etwas anhängen darf sie weiterhin.
+- Unter **Zu klären** steht jetzt auch, welche Notizen beim Freigeben ins Archiv wandern.
+- Passwörter und PINs erkennt BobNet in mehr Formulierungen als bisher.
+
 ## 0.2.14
 
 - Neue Seite **Systemlast** unter **Mehr**: Prozessor, Arbeitsspeicher und Speicherplatz des Rechners, jeweils mit dem Anteil von BobNet. Die Zahlen laufen mit, dazu gibt es den Verlauf bis zu zwölf Monate zurück. Wird etwas knapp, steht es ganz oben. Zusätzliche Rechte braucht BobNet dafür nicht.

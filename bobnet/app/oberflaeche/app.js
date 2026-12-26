@@ -617,6 +617,7 @@ async function klaeren() {
       el("div", { class: "knopfreihe" }, knopf("Antwort eintragen", () => { platz.replaceChildren(el("div", { class: "himmel", style: "margin:1rem 0 0" }, merkfeld(fertig, null, l.frage))); platz.querySelector("textarea").focus(); }), knopf("Nicht wichtig", fertig)), platz); };
   const erledigen = (aktion, n, daten, meldung) => async () => { await aendern(aktion, { pfad: n.pfad, ...daten }, meldung); await zeigen(); };
   const fall = (n, ...knoepfe) => el("article", { class: "fall" }, el("h3", {}, el("a", { href: wegZu(n.pfad) }, n.titel)), el("p", {}, n.kurz), n.warnung && el("p", { class: "warnung" }, n.warnung),
+    n.ersetzt?.length ? el("p", { class: "warnung" }, "Beim Freigeben wandert ins Archiv: ", n.ersetzt.map((x, i) => [i ? ", " : "", el("a", { href: wegZu(x.pfad) }, x.titel)])) : null,
     el("p", { class: "klein" }, `Von ${wername(n.wer) === "Du" ? "dir" : n.wer}${n.projekt ? `, Projekt ${n.projekt}` : ""}, Stand ${schoen(n.stand)}`), el("div", { class: "knopfreihe" }, knoepfe));
   const archivieren = (n) => async () => { const ganz = await rufen("notiz", { pfad: n.pfad }); await erledigen("archivieren", n, { version: ganz.version }, "Ins Archiv gelegt.")(); };
   const teile = [

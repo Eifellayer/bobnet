@@ -409,11 +409,15 @@ def test_erinnert_im_passenden_moment(dienst):
     _, a, b, zu, zu2 = rufen(dienst, s, luecke, luecke, ("lesen", {"pfad": alt["pfad"], "projekt": "Auto"}), ("lesen", {"pfad": alt["pfad"], "projekt": "Auto"}))
     assert "noch nicht gespeichert" in a["erinnerung"] and "erinnerung" not in b  # nicht jedes Mal derselbe Satz
     assert "hier fehlt" in zu["erinnerung"] and "erinnerung" not in zu2
-    # Was der Besitzer selbst geschrieben hat, ersetzt eine KI nicht im Vorbeigehen
+    # Was der Besitzer selbst geschrieben hat, ersetzt keine KI, auch nicht im zweiten Anlauf. Es wartet auf seine Freigabe.
     werte = {"pfad": alt["pfad"], "version": zu["version"], "modus": "ersetzen", "text": "Der Ersatzschlüssel fürs Gartenhaus liegt jetzt im Keller, zweites Regal.",
              "kurz": "Der Ersatzschlüssel liegt im Keller.", "quelle": "Gespräch heute", "projekt": "Auto"}
     _, frage, gut = rufen(dienst, s, ("aendern", werte), ("aendern", werte))
-    assert "selbst geschrieben" in frage and gut["ergebnis"] == "geändert"
+    assert "selbst geschrieben" in frage["bestaetigung"] and "wartet auf Freigabe" in gut["ergebnis"] and frage["pfad"] == gut["pfad"]
+    offen = [n for n in dienst.seite("ueberblick")[1]["eingang"] if n["pfad"] == gut["pfad"]]
+    assert "Nachbarn" in dienst.seite("notiz", pfad=alt["pfad"])[1]["inhalt"] and [x["pfad"] for x in offen[0]["ersetzt"]] == [alt["pfad"]]
+    neu = dienst.seite("uebernehmen", pfad=gut["pfad"])[1]["pfad"]
+    assert "Keller" in dienst.seite("notiz", pfad=neu)[1]["inhalt"] and dienst.seite("notiz", pfad=alt["pfad"])[0] == 400
     # Eine Vermutung wird als solche angesagt, die alte Fassung einer anderen KI nicht still ersetzt
     t = dienst.seite("schluessel", name="Zweite KI", rolle="schreiben")[1]["schluessel"]
     _, _, v = rufen(dienst, t, ("suchen", {"frage": "Anhänger Kupplung"}), ("merken", {**NOTIZ, "titel": "Anhänger: Kupplung klemmt", "kurz": "Vermutlich fehlt nur Fett an der Kupplung.", "sicherheit": "vermutung"}))
@@ -424,7 +428,7 @@ def test_erinnert_im_passenden_moment(dienst):
     assert "erinnerung" not in rufen(dienst, nur, luecke, beginnen=False)[1]
     # Auf der Seite steht je KI, was das Protokoll belegt
     treue = dienst.seite("kis")[1]["regeltreue"]
-    assert treue["Vergesser"]["eintraege"] == treue["Vergesser"]["mit_regeln"] == 2 and treue["Zweite KI"]["mit_suche"] == 1
+    assert treue["Vergesser"]["eintraege"] == treue["Vergesser"]["mit_regeln"] == 3 and treue["Zweite KI"]["mit_suche"] == 1
     assert treue["Leser"] == {"eintraege": 0, "mit_regeln": 0, "neue": 0, "mit_suche": 0, "verboten": 0, "gespraeche": 1, "nur_nachgesehen": 1}
 
 
@@ -783,6 +787,7 @@ def test_offene_seite_laeuft_mit(dienst):
     abgelehnt, eingetragen = danach["log"][0], next(z for z in danach["log"] if z["vor"] == "merkt sich")
     assert (abgelehnt["art"], abgelehnt["vor"], abgelehnt["nach"]) == ("nein", "wollte eintragen:", ", von BobNet abgelehnt")
     assert (eingetragen["titel"], eingetragen["pfad"]) == ("Regenschirm ist rot", gemerkt["pfad"])
+    time.sleep(1.1)  # der Verlauf kennt nur ganze Sekunden
     dienst.seite("merken", text="Die Gießkanne ist blau.")
     selbst = dienst.seite("neues")[1]["log"][0]
     assert f"{selbst['wer']} {selbst['vor']} „{selbst['titel']}“{selbst['nach']}" == "Du hast dir „Die Gießkanne ist blau“ gemerkt"
@@ -792,3 +797,75 @@ def test_offene_seite_laeuft_mit(dienst):
     anfang = time.time()
     assert httpx.post(f"http://127.0.0.1:{dienst.ps}/api/neues", json={"marke": dienst.seite("neues")[1]["marke"]}, headers={"x-bobnet": "1"}, trust_env=False).status_code == 200
     assert time.time() - anfang < 2
+
+
+# --- Sicherheitstest vom 26.12.2026: jede gefundene Lücke bleibt zu ----------------------------------------------------
+
+
+def test_behauptete_herkunft_oeffnet_die_seite_nicht(tmp_path):
+    """Im Container kommen auch Aufrufe über Tailscale von 127.0.0.1. Die dürfen sich nicht als Home Assistant ausgeben."""
+    pm, ps = frei(), frei()
+    for o in ("data", "config", "lauf/app"):
+        (tmp_path / o).mkdir(parents=True)
+    (tmp_path / "data" / "options.json").write_text('{"suchmodell": "aus"}')
+    env = {"PATH": os.environ["PATH"], "KI_DATEN": str(tmp_path / "data"), "KI_KONFIG": str(tmp_path / "config"), "KI_LAUF": str(tmp_path / "lauf"),
+           "KI_PORT_MCP": str(pm), "KI_PORT_SEITE": str(ps), "KI_INGRESS_VON": "172.30.32.2"}
+    p = subprocess.Popen([sys.executable, str(APP / "main.py")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(150):
+            try:
+                httpx.get(f"http://127.0.0.1:{ps}/", trust_env=False)
+                break
+            except httpx.HTTPError:
+                time.sleep(0.2)
+        for kopf in ({}, {"x-forwarded-for": "172.30.32.2"}, {"x-real-ip": "172.30.32.2"}, {"forwarded": "for=172.30.32.2"}):
+            assert httpx.post(f"http://127.0.0.1:{ps}/api/kis", json={}, headers={"x-bobnet": "1", "user-agent": "Mozilla/5.0", **kopf}, trust_env=False).status_code == 403
+    finally:
+        p.terminate()
+        p.wait(20)
+
+
+def test_neuer_zugang_erbt_nichts_vom_alten_namen(dienst):
+    zugang = lambda: dienst.seite("schluessel", name="Wechselbalg", rolle="schreiben", bereich="technik")[1]["schluessel"]  # noqa: E731
+    alt = zugang()
+    _, n = rufen(dienst, alt, ("merken", {**NOTIZ, "titel": "Lötkolben: Spitze getauscht", "kurz": "Die Spitze vom Lötkolben ist neu.", "projekt": "Werkstatt"}))
+    assert "FEHLER" not in rufen(dienst, alt, ("lesen", {"pfad": n["pfad"]}))[1]
+    # Ändert danach eine andere KI die Notiz, sieht die erste sie ohne Freigabe nicht mehr
+    voll = dienst.seite("schluessel", name="Vollzugriff", rolle="schreiben")[1]["schluessel"]
+    _, m = rufen(dienst, alt, ("merken", {**NOTIZ, "titel": "Bohrmaschine: Akku schwach", "kurz": "Der Akku der Bohrmaschine ist schwach.", "projekt": "Werkstatt"}))
+    rufen(dienst, voll, ("aendern", {"pfad": m["pfad"], "version": m["version"], "modus": "ergaenzen", "text": "Ersatz liegt schon bereit.", "quelle": "Gespräch heute"}))
+    assert "gibt es nicht" in rufen(dienst, alt, ("lesen", {"pfad": m["pfad"]}))[1]
+    dienst.seite("ki_entfernen", id=next(k["id"] for k in dienst.seite("kis")[1]["kis"] if k["name"] == "Wechselbalg"))
+    neu = zugang()
+    assert "ausgelassen" in rufen(dienst, neu, ("merken", NOTIZ), beginnen=False)[1]  # auch das „start“ des Vorgängers gilt nicht
+    assert "gibt es nicht" in rufen(dienst, neu, ("lesen", {"pfad": n["pfad"]}))[1]
+
+
+def test_bildadresse_gilt_nach_dem_sperren_nicht_mehr(dienst):
+    s = dienst.seite("schluessel", name="Knipser", rolle="schreiben")[1]["schluessel"]
+    _, _, n = rufen(dienst, s, ("suchen", {"frage": "Teleskopleiter"}), ("merken", {**NOTIZ, "titel": "Teleskopleiter: neue Sprossen", "kurz": "Die Teleskopleiter hat neue Sprossen."}))
+    b = rufen(dienst, s, ("bild_anhaengen", {"pfad": n["pfad"], "was": "die reparierte Leiter"}))[1]
+    dienst.seite("ki_sperren", id=next(k["id"] for k in dienst.seite("kis")[1]["kis"] if k["name"] == "Knipser"), gesperrt=True)
+    assert httpx.put(b["adresse"], content=b"egal", trust_env=False).status_code == 403
+
+
+def test_keine_geheimnisse_im_protokoll(dienst):
+    s = dienst.seite("schluessel", name="Plaudertasche", rolle="schreiben")[1]["schluessel"]
+    rufen(dienst, s, ("suchen", {"frage": "Passwort: Hund1234!"}), ("merken", {**NOTIZ, "titel": "Passwort: Katze1234!"}), ("merken", {**NOTIZ, "inhalt": f"Zugang {s}"}))
+    alles = json.dumps(dienst.seite("statistik", letzte=300)[1]) + json.dumps(dienst.seite("kis")[1]) + json.dumps(dienst.seite("neues")[1])
+    assert not any(x in alles for x in ("Hund1234", "Katze1234", s))
+
+
+def test_fremder_verdraengt_nichts_aus_dem_protokoll(tmp_path):
+    from zugang import EINGESTELLT, Zugaenge
+    z = Zugaenge(tmp_path / "z.db", ("claude.ai",))
+    z.notieren("Konto", EINGESTELLT, "Grok: gesperrt")
+    for i in range(1200):
+        z.notieren(f"Unbekannt ({i})", "Zugriff", ergebnis="abgewiesen: ohne Anmeldung")
+    assert len(z.eingestellt()) == 1 and len(z.protokoll(5000)) <= 1002
+    z.schliessen()
+
+
+def test_riesige_anmeldung_wird_abgewiesen(dienst):
+    werte = {"client_name": "x" * 50_000, "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"], "token_endpoint_auth_method": "none"}
+    assert httpx.post(f"{dienst.basis}/register", json=werte, trust_env=False).status_code == 400

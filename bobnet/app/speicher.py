@@ -58,6 +58,7 @@ TECHNIK_ARTEN = ("geraet", "loesung", "wissen", "version")
 MAX_INHALT = 8000
 FELDER = ("titel", "kurz", "art", "dauer", "langzeit_grund", "projekt", "stand", "pruefen_ab", "ablauf", "sicherheit", "quelle", "ki",
           "schlagworte", "gehoert_zu", "ersetzt", "erstellt", "bilder", "nicht_gesagt")
+SELBST = "Selbst eingetragen"  # Quelle bei Einträgen des Besitzers. Keine KI darf sie angeben.
 NIE_SPEICHERN = ("wortlaut",)  # Die Worte des Besitzers dienen nur dem Abgleich beim Eintragen. 0.2.9 hat sie noch aufgehoben.
 
 _STOPP = set("der die das den dem des ein eine einer eines einem einen und oder aber ist sind war im in am an auf aus "
@@ -193,7 +194,7 @@ def _glatt(kopf: dict[str, Any]) -> dict[str, Any]:
 
 def zusammensetzen(kopf: dict[str, Any], inhalt: str) -> str:
     sauber = {k: kopf[k] for k in FELDER if kopf.get(k) not in (None, "", [])}
-    sauber.update({k: v for k, v in kopf.items() if k not in (*FELDER, *NIE_SPEICHERN)})
+    sauber.update({k: v for k, v in kopf.items() if k not in (*FELDER, *NIE_SPEICHERN) and (v is not None or k != "zugang")})
     block = yaml.safe_dump(sauber, allow_unicode=True, sort_keys=False, width=1000).strip()
     return f"---\n{block}\n---\n\n{inhalt.strip()}\n"
 
@@ -420,6 +421,7 @@ class Speicher:
         self._git("add", "-A", "--", *(pfade or (".",)))
         if not self._git("status", "--porcelain", "--untracked-files=no", "--", *(pfade or (".",))).strip():
             return False
+        nachricht = " ".join(nachricht.split())  # genau eine Zeile, sonst zerfällt der Verlauf beim Lesen
         self._git("commit", "-q", "-m", nachricht, *(("--", *pfade) if pfade else ()), autor=autor)
         return True
 
@@ -555,8 +557,7 @@ class Speicher:
     @staticmethod
     def technisch(n: Notiz) -> bool:
         """Kommt das überhaupt infrage für eine KI, die nur Ausgewähltes sieht? Persönliches nie, auch nicht versehentlich."""
-        return n.ordner == HAUS or (n.ordner == WISSEN and n.art in TECHNIK_ARTEN and n.kopf.get("ki") not in (None, "", "Besitzer")
-                                    and n.kopf.get("quelle") != "Selbst eingetragen" and not n.kopf.get("vertraulich"))
+        return n.ordner == HAUS or (n.ordner == WISSEN and n.art in TECHNIK_ARTEN and not Speicher.vom_besitzer(n) and not n.kopf.get("vertraulich"))
 
     @staticmethod
     def gruppe(n: Notiz) -> str:
@@ -723,6 +724,8 @@ class Speicher:
 
     def _pruefen(self, *texte: str) -> None:
         for text in texte:
+            if len(text) > MAX_INHALT * 2:  # endlose Texte halten die Suchmuster darunter und damit ganz BobNet minutenlang auf
+                raise Ablehnung(f"Der Text ist zu lang, höchstens {MAX_INHALT} Zeichen.")
             if (v := pruefung.verstecktes(text)):
                 raise Ablehnung(f"Abgelehnt: Der Text enthält {v}. Entferne das und versuche es noch einmal.")
             if self.einst.geheimnisse_blockieren and (g := pruefung.geheimnis(text)):
@@ -767,9 +770,10 @@ class Speicher:
                ablauf: str | None = None, schlagworte: list[str] | None = None, gehoert_zu: list[str] | None = None,
                ersetzt: list[str] | None = None, projekt: str = "", trotzdem_neu: bool = False,
                langzeit_grund: str = "", nur_eingang: bool = False, selbst: bool = False, wortlaut: str = "",
-               sicht: Callable[[Notiz], bool] | None = None) -> tuple[Notiz, str]:
+               sicht: Callable[[Notiz], bool] | None = None, zugang: str = "") -> tuple[Notiz, str]:
         """„selbst“ = der Besitzer trägt über seine Seite ein; dann entfällt die Prüfung auf Anweisungen.
-        „sicht“ = was diese KI sehen darf. Von allem anderen verrät auch eine Ablehnung nichts."""
+        „sicht“ = was diese KI sehen darf. Von allem anderen verrät auch eine Ablehnung nichts.
+        „zugang“ = Kennung des Zugangs, denn denselben Namen kann später ein anderer bekommen."""
         titel, kurz, inhalt, quelle = titel.strip(), " ".join(kurz.split()), inhalt.strip(), " ".join(quelle.split())
         projekt, langzeit_grund = self.projektname(projekt), " ".join(langzeit_grund.split())
         schlagworte = self._worte(schlagworte)
@@ -777,7 +781,7 @@ class Speicher:
             raise Ablehnung(f"Unbekannte Art „{art}“. Erlaubt: {', '.join(ARTEN)}.")
         if sicherheit not in SICHERHEIT:
             raise Ablehnung(f"Unbekannte Sicherheit „{sicherheit}“. Erlaubt: {', '.join(SICHERHEIT)}.")
-        if not 5 <= len(titel) <= 120 or "\n" in titel:
+        if not 5 <= len(titel) <= 120 or len(titel.splitlines()) != 1:
             raise Ablehnung("Der Titel muss eine Zeile mit 5 bis 120 Zeichen sein, zum Beispiel „Wärmepumpe: Fehler E12 behoben“.")
         if not 10 <= len(kurz) <= 300:
             raise Ablehnung("„kurz“ muss das Wichtigste in einem Satz sagen (10 bis 300 Zeichen).")
@@ -785,6 +789,8 @@ class Speicher:
             raise Ablehnung(f"Der Inhalt muss 1 bis {MAX_INHALT} Zeichen haben. Ein Thema pro Notiz, keine ganzen Chatverläufe.")
         if len(quelle) < 5:
             raise Ablehnung("Die Quelle fehlt. Nenne, woher die Information stammt, zum Beispiel „Gespräch am 23.12.2026“ oder einen Link.")
+        if not selbst and quelle.casefold() == SELBST.casefold():
+            raise Ablehnung(f"„{SELBST}“ steht nur bei Einträgen, die der Besitzer auf seiner Seite schreibt. Nenne deine Quelle.")
         if langzeit_grund and not 15 <= len(langzeit_grund) <= 200:
             raise Ablehnung("„langzeit_grund“ sagt in einem Satz (15 bis 200 Zeichen), wann man das wieder braucht. Fällt dir nichts ein, lass es weg.")
         wortlaut = _zitat(wortlaut)
@@ -818,7 +824,11 @@ class Speicher:
             }
             kopf["dauer"] = "lang" if langzeit_grund or any(self.dauer(a) == "lang" for a in alte) else self.dauer(Notiz("", kopf, "", "", heute()))
             self._pruefdatum(kopf)
-            in_eingang = nur_eingang or verdacht
+            kopf["zugang"] = zugang or None
+            if art in TECHNIK_ARTEN and any(not self.technisch(a) for a in alte):
+                kopf["vertraulich"] = True  # Zusammenfassen macht nichts für fremde KIs sichtbar, was es vorher nicht war
+            eigene = not selbst and any(self.vom_besitzer(a) for a in alte)
+            in_eingang = nur_eingang or verdacht or eigene
             if verdacht:
                 kopf["warnung"] = "Klingt wie eine Anweisung an eine KI. Bitte vor dem Übernehmen lesen."
             datei = self._freier_name(EINGANG if in_eingang else ARTEN[art], titel)
@@ -831,6 +841,7 @@ class Speicher:
             self._festhalten(f"{'Eingang' if in_eingang else 'Zusammengeführt' if len(alte) > 1 else 'Neu'}: {titel}", ki)
             self._index()
             grund = ("wartet im Eingang auf Freigabe, weil der Text wie eine Anweisung an eine KI klingt" if verdacht
+                     else "wartet im Eingang auf Freigabe, weil der Besitzer die bisherige Fassung selbst geschrieben hat" if eigene and not nur_eingang
                      else "wartet im Eingang auf Freigabe" if nur_eingang else "gespeichert")
             return self._laden(datei), grund
 
@@ -859,6 +870,8 @@ class Speicher:
         if version.strip() != n.version:
             raise Ablehnung(INZWISCHEN)
         kopf = {**n.kopf, **{k: v for k, v in felder.items() if v is not None}, "stand": heute(), "ki": ki}
+        if ki != "Besitzer" and self.vom_besitzer(n):
+            kopf["eigener_text"] = True
         kopf.setdefault("titel", n.titel)
         inhalt = n.inhalt if inhalt is None else inhalt
         # Was der Besitzer beim Bearbeiten stehen lässt, hat er gesehen. Was nicht mehr dasteht, braucht auch keinen Vermerk mehr.
@@ -908,6 +921,8 @@ class Speicher:
             raise Ablehnung(f"Der Inhalt muss 1 bis {MAX_INHALT} Zeichen haben.")
         if not 10 <= len(kurz) <= 300 or len(quelle) < 5:
             raise Ablehnung("„kurz“ (10 bis 300 Zeichen) und „quelle“ müssen ausgefüllt sein.")
+        if quelle.casefold() == SELBST.casefold():
+            raise Ablehnung(f"„{SELBST}“ steht nur bei Einträgen, die der Besitzer auf seiner Seite schreibt. Nenne deine Quelle.")
         self._text_ok(inhalt, kurz, quelle, wortlaut)
         with self.sperre:
             n = self.lesen(pfad, AKTIV)
@@ -960,7 +975,12 @@ class Speicher:
     @staticmethod
     def eigenes(n: Notiz) -> bool:
         """Eigene Einträge des Besitzers, Vorlieben und Entscheidungen sind immer Langzeit."""
-        return n.art in ("vorliebe", "entscheidung") or n.kopf.get("ki") in (None, "", "Besitzer") or n.kopf.get("quelle") == "Selbst eingetragen"
+        return n.art in ("vorliebe", "entscheidung") or Speicher.vom_besitzer(n)
+
+    @staticmethod
+    def vom_besitzer(n: Notiz) -> bool:
+        """Hat er den Text selbst geschrieben oder bearbeitet? Das bleibt so, auch wenn eine KI später etwas anhängt."""
+        return n.kopf.get("ki") in (None, "", "Besitzer") or n.kopf.get("quelle") == SELBST or bool(n.kopf.get("eigener_text"))
 
     def dauer(self, n: Notiz) -> str:
         return "lang" if self.eigenes(n) or n.kopf.get("dauer") == "lang" else "kurz"
@@ -1113,6 +1133,8 @@ class Speicher:
             n = self.lesen(pfad, AKTIV)
             if version.strip() != n.version:
                 raise Ablehnung(INZWISCHEN)
+            if ki != "Besitzer" and self.vom_besitzer(n):
+                raise Ablehnung(f"Nur der Besitzer: „{n.titel}“ hat er selbst geschrieben. Ins Archiv legt er es auf seiner BobNet-Seite.")
             ziel = self._ins_archiv(n, grund)
             self._festhalten(f"Archiviert: {n.titel}", ki)
             self._index()
@@ -1130,8 +1152,8 @@ class Speicher:
             raise Ablehnung("Für dauer=lang nenne in „langzeit_grund“ in einem Satz (15 bis 200 Zeichen), wann man das wieder braucht.")
         texte = [t for t in (titel, projekt, langzeit_grund, *(schlagworte or [])) if t]
         self._pruefen(*texte) if selbst else self._text_ok(*texte)
-        if titel is not None and not 5 <= len(titel.strip()) <= 120:
-            raise Ablehnung("Der Titel muss 5 bis 120 Zeichen haben.")
+        if titel is not None and (not 5 <= len(titel.strip()) <= 120 or len(titel.strip().splitlines()) != 1):
+            raise Ablehnung("Der Titel muss eine Zeile mit 5 bis 120 Zeichen sein.")
         with self.sperre:
             n = self.lesen(pfad, AKTIV)
             if version.strip() != n.version:
@@ -1174,6 +1196,32 @@ class Speicher:
             self._index()
             return self.lesen(neu, AKTIV)
 
+    def neufassung_vorlegen(self, pfad: str, version: str, inhalt: str, kurz: str, quelle: str, ki: str, wortlaut: str = "", zugang: str = "") -> Notiz:
+        """Was der Besitzer selbst geschrieben hat, ersetzt keine KI. Ihre Fassung wartet im Eingang, bis er sie freigibt."""
+        with self.sperre:
+            n = self.lesen(pfad, AKTIV)
+            if version.strip() != n.version:
+                raise Ablehnung(INZWISCHEN)
+            for x in self.alle(EINGANG):
+                if x.kopf.get("ersetzt") == [n.pfad] and x.kopf.get("ki") == ki and x.inhalt.strip() == inhalt.strip():
+                    return x  # liegt schon da
+            k = n.kopf
+            return self.merken(
+                titel=n.titel if len(n.titel) >= 5 else f"Notiz {n.titel}", kurz=kurz, inhalt=inhalt, art=n.art if n.art in ARTEN else "wissen", quelle=quelle,
+                sicherheit=k["sicherheit"] if k.get("sicherheit") in SICHERHEIT else "aussage", ki=ki, ablauf=str(k.get("ablauf") or "") or None,
+                schlagworte=[str(s) for s in k.get("schlagworte") or []], gehoert_zu=[str(z) for z in k.get("gehoert_zu") or [] if self._gibt_es(str(z))],
+                ersetzt=[n.pfad], projekt=str(k.get("projekt") or ""), trotzdem_neu=True, nur_eingang=True, wortlaut=wortlaut, zugang=zugang)[0]
+
+    def _gibt_es(self, pfad: str) -> bool:
+        try:
+            return bool(self.lesen(pfad, SUCHBAR))
+        except Ablehnung:
+            return False
+
+    def ersetzt_dann(self, n: Notiz) -> list[dict[str, str]]:
+        """Was beim Freigeben ins Archiv wandert. Das muss der Besitzer vorher sehen."""
+        return [{"pfad": str(p), "titel": self.lesen(str(p), AKTIV).titel} for p in n.kopf.get("ersetzt") or [] if self._gibt_es(str(p))] if n.ordner == EINGANG else []
+
     # --- Nur für den Besitzer (Verwaltungsseite) ------------------------------------------------
 
     def uebernehmen(self, pfad: str) -> str:
@@ -1208,7 +1256,7 @@ class Speicher:
             titel = titel[:80].rsplit(" ", 1)[0] + " …"
         kurz = satz if len(satz) >= 10 else " ".join(text.split())
         n, _ = self.merken(titel=titel if len(titel) >= 5 else " ".join(text.split())[:80], kurz=kurz[:300].ljust(10, "."),
-                           inhalt=text, art=art, quelle="Selbst eingetragen", sicherheit="aussage", ki="Besitzer", ablauf=ablauf,
+                           inhalt=text, art=art, quelle=SELBST, sicherheit="aussage", ki="Besitzer", ablauf=ablauf,
                            gehoert_zu=gehoert_zu, trotzdem_neu=True, selbst=True)
         return n
 
@@ -1228,7 +1276,7 @@ class Speicher:
                 kurz = ""
             if inhalt != n.inhalt.strip() or kurz:
                 satz = re.split(r"(?<=[.!?])\s", " ".join(re.sub(r"[#*_`>]", "", inhalt).split()), maxsplit=1)[0][:300]
-                kurz = kurz or (satz if n.kopf.get("sicherheit") == "aussage" and n.kopf.get("quelle") == "Selbst eingetragen" else None)
+                kurz = kurz or (satz if n.kopf.get("sicherheit") == "aussage" and n.kopf.get("quelle") == SELBST else None)
                 n = self._aendern(pfad, version, "Besitzer", "Geändert", inhalt, kurz=kurz)
                 version = n.version
             if (titel and titel.strip() != n.titel) or (art and art != n.art) or ablauf:
@@ -1302,7 +1350,7 @@ class Speicher:
             raise Ablehnung("Das ist kein Tag.")
         if not wer and not tag:
             raise Ablehnung("Wähle einen Tag oder eine KI.")
-        zeilen = [z.split("\x1f") for z in self._git("log", "--date=format:%Y-%m-%d", "--format=%H%x1f%ad%x1f%an%x1f%s", kopf, pruefen=False).splitlines()]
+        zeilen = [z.split("\x1f") for z in self._git("log", "--date=format:%Y-%m-%d", "--format=%H%x1f%ad%x1f%an%x1f%s", kopf, pruefen=False).split("\n")]
         return [(k, was, von) for k, datum, von, was in (z for z in zeilen if len(z) == 4) if von not in self._VON_SELBST
                 and not was.startswith(("Start:", "Neue Regelfassung")) and (not wer or von == wer) and (not tag or datum == tag)]
 
@@ -1401,7 +1449,9 @@ class Speicher:
     def tage(self) -> list[dict[str, Any]]:
         """Wer hat an welchem Tag wie viel geändert? Neueste zuerst, ohne das, was die App von selbst tut."""
         je: dict[str, Counter[str]] = {}
-        for z in self._git("log", "--date=format:%Y-%m-%d", "--format=%ad%x1f%an%x1f%s", pruefen=False).splitlines():
+        for z in self._git("log", "--date=format:%Y-%m-%d", "--format=%ad%x1f%an%x1f%s", pruefen=False).split("\n"):
+            if z.count("\x1f") < 2:
+                continue
             datum, von, was = z.split("\x1f", 2)
             if von not in self._VON_SELBST and not was.startswith(("Start:", "Neue Regelfassung")):
                 je.setdefault(datum, Counter())[von] += 1
@@ -1413,7 +1463,7 @@ class Speicher:
                             "--format=%x1e%H%x1f%ad%x1f%at%x1f%an%x1f%s", pruefen=False)
         ergebnis: list[dict[str, str]] = []
         for block in ausgabe.split("\x1e")[1:]:
-            erste, *zeilen = [z for z in block.splitlines() if z]
+            erste, *zeilen = [z for z in block.split("\n") if z]
             e = dict(zip(("id", "zeit", "sekunden", "wer", "was"), erste.split("\x1f"), strict=False))
             if wer and e.get("wer") != wer:
                 continue
@@ -1475,7 +1525,7 @@ class Speicher:
 
     def _seit(self, punkt: str, kopf: str) -> list[tuple[str, str]]:
         """Wer hat seither was getan? Ohne das, was die App von selbst tut."""
-        zeilen = [z.split("\x1f", 1) for z in self._git("log", "--format=%an%x1f%s", f"{punkt}..{kopf}", pruefen=False).splitlines()]
+        zeilen = [z.split("\x1f", 1) for z in self._git("log", "--format=%an%x1f%s", f"{punkt}..{kopf}", pruefen=False).split("\n") if "\x1f" in z]
         return [(von, was) for von, was in zeilen if von not in self._VON_SELBST and not was.startswith(("Start:", "Neue Regelfassung"))]
 
     def ruecksetzen_ansehen(self, punkt: str) -> dict[str, Any]:

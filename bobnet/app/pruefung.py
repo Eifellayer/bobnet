@@ -2,24 +2,32 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
+_WERT = r"[\"'„“`*]*(?=[^\s]{0,60}\d)(?=[^\s]{0,60}[^\W\d_])[^\s]{6,}"  # Ziffern und Buchstaben gemischt, so sehen Passwörter aus
 _GEHEIM = [
     ("ein privater Schlüssel", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("ein Zugangsschlüssel", re.compile(
         r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
         r"|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|tskey-[A-Za-z0-9-]{10,}"
-        r"|glpat-[A-Za-z0-9_-]{15,}|hf_[A-Za-z0-9]{20,})")),
+        r"|glpat-[A-Za-z0-9_-]{15,}|hf_[A-Za-z0-9]{20,}|ki[gze]_[A-Za-z0-9_-]{20,})")),
     ("ein Anmelde-Token", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}")),
     ("ein Passwort", re.compile(
         r"(?i)\b(?:pass(?:wor[dt])?|kennwort|passwd|pwd|passphrase|wlan-?schl(?:ü|ue)ssel|api[-_ ]?key|secret|token)\b"
-        r"\s*(?:ist|lautet|is|[:=])\s*[\"'`*]*(?!\s)(?=[^\s\"'`*]{4,})(?=\S*[\d!§$%&/#+_@-])\S+")),
+        r"\s*(?:ist|lautet|is|[:=])\s*[\"'`*]*(?!\s)(?=[^\s\"'`*]{4,})(?=\S{0,200}[\d!§$%&/#+_@-])\S+")),
+    ("ein Passwort", re.compile(  # auch mit ein paar Worten dazwischen: „Das Kennwort vom Router lautet …“
+        rf"(?i)(?:passwor[dt]|kennwort)\w*(?:\b[^.\n:=]{{0,40}}?(?:\bist\b|\blautet\b|[:=])\s*|\s+){_WERT}")),
+    ("eine PIN", re.compile(r"(?i)\b(?:pin|puk)\b(?:[^.\n:=]{0,40}?(?:\bist\b|\blautet\b|[:=])\s*\**|(?:[- ]?code)?\s+)(?!(?:19|20)\d\d\b)\d{4,8}\b")),
     ("eine PIN", re.compile(r"(?i)\b(?:pin|puk|tan)\b(?:[- ]?code)?\s*(?:ist|lautet|is|[:=])\s*\**\d{4,10}\b")),
     ("eine IBAN", re.compile(r"\b[A-Z]{2}\d{2}(?: ?[0-9A-Z]{4}){3,7}(?: ?[0-9A-Z]{1,3})?\b")),
 ]
+GEHEIM = "(entfernt: sah aus wie ein Geheimnis)"
 _KARTE = re.compile(r"\b(?:\d[ -]?){13,19}\b")
 
 # Unsichtbare Zeichen und Richtungswechsler: damit lassen sich Anweisungen vor Menschen verstecken.
-_UNSICHTBAR = re.compile("[\u200b\u200c\u2060-\u2064\ufeff\u202a-\u202e\u2066-\u2069\u00ad\U000e0000-\U000e007f]")
+# Dazu Füllzeichen, exotische Zeilentrenner und Variantenwähler, in denen sich ganze Sätze verstecken lassen. Einzeln gehören die letzten zu Emojis.
+_UNSICHTBAR = re.compile("[\u200b\u200c\u200e\u200f\u2028\u2029\u0085\u2060-\u2064\ufeff\u202a-\u202e\u2066-\u2069\u00ad\u115f\u1160\u180e\u3164\uffa0\ufe00-\ufe0d"
+                         "\U0001d173-\U0001d17a\U000e0000-\U000e007f\U000e0100-\U000e01ef]|[\u200d\ufe0e\ufe0f]{3,}")
 _STEUER = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _KOMMENTAR = re.compile(r"<!--|%%|<(?:script|iframe|style)\b", re.I)
 
@@ -45,6 +53,7 @@ def _luhn(ziffern: str) -> bool:
 
 def geheimnis(text: str) -> str | None:
     """Beschreibt das gefundene Geheimnis, ohne es zu wiederholen."""
+    text = unicodedata.normalize("NFKC", text).replace("\u200d", "")  # sonst hilft schon ein Buchstabe in anderer Breite
     for name, muster in _GEHEIM:
         if muster.search(text):
             return name

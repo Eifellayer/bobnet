@@ -27,12 +27,12 @@ def melden(text: str) -> None:
 
 def besitz(wurzel: Path, wer: tuple[int, int]) -> None:
     """Dateien aus Samba gehören root; der Speicher braucht sie als eigene."""
-    for ordner, unter, dateien in os.walk(wurzel, followlinks=False):
+    # Über den geöffneten Ordner statt über den Pfad: So lässt sich root nicht mit einem schnell getauschten Link auf fremde Dateien lenken.
+    for _, unter, dateien, ordner in os.fwalk(wurzel, follow_symlinks=False):
         for name in (".", *unter, *dateien):
-            pfad = os.path.join(ordner, name)
             try:
-                if os.lstat(pfad).st_uid != wer[0]:
-                    os.lchown(pfad, *wer)
+                if os.stat(name, dir_fd=ordner, follow_symlinks=False).st_uid != wer[0]:
+                    os.chown(name, *wer, dir_fd=ordner, follow_symlinks=False)
             except OSError:
                 pass
 

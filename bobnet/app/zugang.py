@@ -34,6 +34,8 @@ from mcp.server.auth.provider import (
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
+from pruefung import GEHEIM, geheimnis
+
 log = logging.getLogger("zugang")
 
 ROLLEN = {"lesen": "nur lesen", "eingang": "schreibt in den Eingang", "schreiben": "lesen und schreiben"}
@@ -112,8 +114,10 @@ class Zugaenge:
                     self._x("UPDATE protokoll SET anzahl=anzahl+1, zeit=? WHERE nr=?", time.time(), z["nr"])
                     return
             self._x("INSERT INTO protokoll(zeit,zugang,wer,aktion,ziel,ergebnis) VALUES(?,?,?,?,?,?)",
-                    time.time(), zugang, wer[:80], aktion[:60], ziel[:200], ergebnis[:200])
-            self._x("DELETE FROM protokoll WHERE nr <= (SELECT MAX(nr) FROM protokoll) - 5000")
+                    time.time(), zugang, wer[:80], aktion[:60], GEHEIM if geheimnis(ziel) else ziel[:200], ergebnis[:200])
+            # Getrennt kürzen: Sonst könnte ein Fremder mit lauter Fehlversuchen verdrängen, wer verbunden wurde und wer an Rechten gedreht hat.
+            for was, grenze in (("ergebnis!='ok'", 1000), ("ergebnis='ok'", 5000)):
+                self._x(f"DELETE FROM protokoll WHERE {was} AND nr <= (SELECT nr FROM protokoll WHERE {was} ORDER BY nr DESC LIMIT 1 OFFSET {grenze})")
 
     def eingestellt(self, anzahl: int = 8) -> list[dict]:
         """Wer zuletzt an Rechten gedreht hat, unabhängig davon, wie voll das übrige Protokoll ist."""
@@ -309,7 +313,7 @@ def dienstname(client: OAuthClientInformationFull) -> str:
            for u in client.redirect_uris or []):
         return "Gemini"
     name = " ".join((client.client_name or "Programm im Heimnetz").split())[:40]
-    return f"Programm „{name[:28]}“" if name.lower().startswith(("claude", "chatgpt", "besitzer", "du", "pflege", "home assistant", "bobnet")) else name
+    return f"Programm „{name[:28]}“" if name.lower().startswith(("claude", "chatgpt", "grok", "gemini", "besitzer", "du", "der speicher", "jemand", "pflege", "home assistant", "bobnet")) else name
 
 
 class NurSchluessel(TokenVerifier):
@@ -347,6 +351,8 @@ class Tor(OAuthProvider):
             rechner = ", ".join(dict.fromkeys(urlparse(f).hostname or "?" for f in fremd[:4])) if fremd else "ohne Adresse"
             self.zugaenge.notieren(f"Fremder Dienst ({rechner})", "Anmeldung", ergebnis="abgewiesen: Dienst nicht erlaubt")
             raise RegistrationError("invalid_redirect_uri", "Dieser Dienst ist nicht zugelassen.")
+        if len(client_info.model_dump_json()) > 10_000:
+            raise RegistrationError("invalid_client_metadata", "Die Angaben sind zu lang.")
         self.zugaenge.client_ablegen(client_info)
 
     async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:

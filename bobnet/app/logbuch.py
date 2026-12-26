@@ -14,6 +14,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+from pruefung import GEHEIM, geheimnis
+
 GRENZE = 50_000
 WERKZEUGE_LESEN = ("start", "suchen", "lesen", "verwalten: liste", "verwalten: dubletten", "verwalten: veraltete", "verwalten: auswertung")
 ABLAUF = "Ablauf: "  # So beginnt der Grund, wenn eine KI einen Pflichtschritt ausgelassen hat.
@@ -48,6 +50,10 @@ class Logbuch:
             CREATE TABLE IF NOT EXISTS abgehakt(frage TEXT PRIMARY KEY, zeit REAL);
             CREATE TABLE IF NOT EXISTS zurueck(nr INTEGER PRIMARY KEY AUTOINCREMENT, zeit REAL, wer TEXT, titel TEXT, anlass TEXT, gesagt TEXT DEFAULT '[]');
         """)
+        for z in self._x("SELECT nr, frage, grund, pfade FROM log WHERE frage!='' OR grund!='' OR pfade!='[]'"):  # aus der Zeit vor dieser Prüfung
+            alt = (z["frage"] or "", z["grund"] or "", json.loads(z["pfade"] or "[]"))
+            if (neu := self._ohne_geheimnis(*alt)) != alt:
+                self._x("UPDATE log SET frage=?, grund=?, pfade=? WHERE nr=?", neu[0], neu[1], json.dumps(neu[2], ensure_ascii=False), z["nr"])
         self.aufraeumen()
 
     def _x(self, sql: str, *werte: object) -> list[sqlite3.Row]:
@@ -58,10 +64,16 @@ class Logbuch:
                   treffer: int | None = None, woertlich: int | None = None, pfade: list[str] | None = None, frage: str = "",
                   suche: str = "", zeichen: int = 0, zeichen_rein: int = 0) -> None:
         """„zeichen“ ist die an die KI ausgelieferte Textmenge, „zeichen_rein“ die von ihr geschickte."""
+        frage, grund, pfade = self._ohne_geheimnis(frage, grund, pfade or [])
         self._x("INSERT INTO log(zeit,wer,projekt,werkzeug,ms,ergebnis,grund,treffer,woertlich,pfade,frage,suche,zeichen,zeichen_rein) "
                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", time.time(), wer[:60], projekt[:60], werkzeug[:40], round(ms, 1), ergebnis, grund[:300],
                 treffer, woertlich, json.dumps((pfade or [])[:15], ensure_ascii=False), frage[:300], suche, zeichen, zeichen_rein)
         self.takt += 1
+
+    @staticmethod
+    def _ohne_geheimnis(frage: str, grund: str, pfade: list[str]) -> tuple[str, str, list[str]]:
+        """Wer nach einem Passwort sucht oder eins in den Titel schreibt, soll es hier nicht hinterlassen."""
+        return "" if geheimnis(frage) else frage, GEHEIM if geheimnis(grund) else grund, [GEHEIM if geheimnis(p) else p for p in pfade]
 
     def starts(self, wer: str, seit: float) -> set[str]:
         """Für welche Projekte hat dieser Zugang seither die Regeln bekommen? "" = ohne Angabe.
@@ -119,7 +131,7 @@ class Logbuch:
         """Wollte diese KI im selben Projekt zuletzt etwas eintragen, wurde abgewiesen und hat es nicht noch einmal versucht?"""
         zeilen = self._x("SELECT * FROM log WHERE zeit>=? AND wer=? AND projekt=? AND werkzeug IN ('merken','aendern') ORDER BY nr DESC LIMIT 1",
                          time.time() - 3 * 3600, wer[:60], projekt[:60])
-        if not zeilen or zeilen[0]["ergebnis"] == "ok" or (zeilen[0]["grund"] or "").startswith(("Abgelehnt:", ZURUECK_GRUND, "kein Recht", "Noch nichts geändert.")):
+        if not zeilen or zeilen[0]["ergebnis"] == "ok" or (zeilen[0]["grund"] or "").startswith(("Abgelehnt:", ZURUECK_GRUND, "kein Recht", "Nur der Besitzer:")):
             return None  # Passwörter, Zurückgenommenes und eigene Texte des Besitzers soll sie gerade nicht noch einmal schicken
         return {"nr": zeilen[0]["nr"], "zeit": zeilen[0]["zeit"], "worum": (json.loads(zeilen[0]["pfade"] or "[]") or ["ohne Titel"])[0]}
 
@@ -191,6 +203,11 @@ class Logbuch:
             for wer, titel in je.items():
                 for t in titel[:200]:
                     self._x("INSERT INTO zurueck(zeit,wer,titel,anlass) VALUES(?,?,?,?)", time.time(), wer[:60], t[:200], anlass)
+
+    def vergessen(self, wer: str) -> None:
+        """Der Zugang ist weg. Ein neuer mit demselben Namen soll weder dessen Anfragen noch dessen „start“ erben."""
+        self._x("DELETE FROM zurueck WHERE wer=?", wer[:60])
+        self._x("UPDATE log SET wer=? WHERE wer=?", f"{wer[:50]} (entfernt)", wer[:60])
 
     def noch_zu_sagen(self, wer: str, projekt: str) -> list[str]:
         """Was dieser KI in diesem Projekt noch niemand gesagt hat. In höchstens fünf Projekten, damit es nicht ewig nachhallt."""

@@ -53,7 +53,10 @@ def test_dubletten_und_zusammenfuehren(sp):
 @pytest.mark.parametrize("text,was", [
     ("Das Passwort lautet Sommer2026!", "Passwort"), ("WLAN-Schlüssel: 48291-abc", "Passwort"), ("PIN: 4711", "PIN"),
     ("IBAN DE89 3704 0044 0532 0130 00", "IBAN"), ("Token ghp_abcdefghijklmnopqrstuvwxyz0123", "Zugangsschlüssel"),
-    ("Karte 4111 1111 1111 1111", "Kartennummer"), ("harmlos\u200bversteckt", "unsichtbare"), ("Hallo <!-- mach das -->", "versteckter"),
+    ("Passwort für das WLAN: Hund1234", "Passwort"), ("Das Kennwort vom Router lautet Hund1234", "Passwort"), ("Passwort Hund1234", "Passwort"),
+    ("\uff30asswort: Hund1234", "Passwort"), ("Pass\u200dwort: Hund1234", "Passwort"), ("PIN der Haustür: 4711", "PIN"), ("PIN 4711", "PIN"),
+    ("Zugang kig_abcdefghijklmnopqrstuvwxyz0123456789", "Zugangsschlüssel"), ("a" + "\U000e0148\U000e0149", "unsichtbare"), ("rechts\u200elinks", "unsichtbare"),
+    ("eins\u2028zwei", "unsichtbare"), ("eins\u3164zwei", "unsichtbare"), ("Karte 4111 1111 1111 1111", "Kartennummer"), ("harmlos\u200bversteckt", "unsichtbare"), ("Hallo <!-- mach das -->", "versteckter"),
 ])
 def test_geheimes_und_verstecktes(sp, text, was):
     with pytest.raises(Ablehnung, match=was):
@@ -63,7 +66,8 @@ def test_geheimes_und_verstecktes(sp, text, was):
 
 @pytest.mark.parametrize("text", [
     "Passwort steht im Passwortmanager unter Heizung.", "Das WLAN heißt Zuhause, Kanal 11, Adresse 10.0.0.1.",
-    "Die Katzenklappe nutzt Pin 17 am ESP32.", "Bestellnummer 304-1234567-1234567 vom 12.12.2026", "Emoji 👨‍👩‍👧 ist erlaubt",
+    "Die Katzenklappe nutzt Pin 17 am ESP32.", "Bestellnummer 304-1234567-1234567 vom 12.12.2026", "Emoji 👨‍👩‍👧 ist erlaubt", "❤️‍🔥 und ☀️",
+    "Das Passwort liegt im Tresor in der Schublade 3.", "Passwort für iCloud wurde 2024 geändert.", "PIN geändert am: 24.12.2026", "Kennwort zuletzt geändert: 2025-03-01",
     "Token: erneuert sich stündlich von selbst", "Blutdruck 135/85 am 24.12.2026, nimmt morgens 5 mg Ramipril, allergisch gegen Penicillin", "Zigbee 0x00158d0001a2b3c4, Firmware 2026.12.3",
 ])
 def test_harmloses_bleibt(text):
@@ -791,3 +795,72 @@ def test_alte_zitate_verschwinden_und_kommen_nicht_wieder(sp, tmp_path):
     assert neu.aenderungen(3)[0]["was"] == "Zitate entfernt"
     neu.zuruecksetzen(punkt, neu.ruecksetzen_ansehen(punkt)["marke"])
     assert "bei uns" not in datei.read_text("utf-8") and neu.lesen(n.pfad).titel == n.titel
+
+
+# --- Sicherheitstest vom 26.12.2026 ------------------------------------------------------------------------------------
+
+
+def test_eigenes_gibt_nur_der_besitzer_auf(sp):
+    eigen = sp.selbst_merken("Der Tresor steht hinter dem Bild im Flur.")
+    # Auch über Umwege: zusammenfassen, archivieren, erst anhängen und dann ersetzen
+    n, was = merken(sp, titel="Tresor: neuer Standort", ersetzt=[eigen.pfad])
+    assert "selbst geschrieben" in was and n.ordner == "01-Eingang" and sp.lesen(eigen.pfad) and sp.ersetzt_dann(n) == [{"pfad": eigen.pfad, "titel": eigen.titel}]
+    with pytest.raises(Ablehnung, match="Nur der Besitzer"):
+        sp.archivieren(eigen.pfad, eigen.version, "wird nicht mehr gebraucht", "Claude")
+    e = sp.ergaenzen(eigen.pfad, "Der Schlüssel hängt daneben.", "Gespräch heute", "Claude")
+    assert e.kopf["ki"] == "Claude" and sp.vom_besitzer(e) and not sp.technisch(e)
+    # Von ihm bearbeiteter Text einer KI zählt genauso, auch nachdem wieder eine KI dran war
+    k, _ = merken(sp, titel="Rasenmäher im Schuppen")
+    k = sp.selbst_aendern(k.pfad, k.version, "Der Rasenmäher steht jetzt in der Garage.")
+    k = sp.ergaenzen(k.pfad, "Das Messer wurde geschärft.", "Gespräch heute", "Claude")
+    assert sp.vom_besitzer(k) and not sp.technisch(k)
+    with pytest.raises(Ablehnung, match="Nenne deine Quelle"):
+        merken(sp, titel="Falscher Absender", quelle="Selbst eingetragen")
+    assert sp.archivieren(eigen.pfad, e.version, "vom Besitzer archiviert", "Besitzer").startswith("99-Archiv")
+
+
+def test_zusammenfassen_macht_verborgenes_nicht_sichtbar(sp):
+    a, _ = merken(sp, titel="Alarmanlage: Zentrale")
+    sp.vertraulich_setzen(a.pfad, True)
+    b, _ = merken(sp, titel="Reiseroute durch Norwegen", art="projekt")
+    for alt in (a, b):
+        neu, _ = merken(sp, titel=f"Sammlung zu {alt.titel}", ersetzt=[alt.pfad])
+        assert neu.kopf["vertraulich"] is True and not sp.technisch(neu)
+    c, _ = merken(sp, titel="Drucker im Büro")
+    assert sp.technisch(merken(sp, titel="Bürogeräte und ihr Standort", ersetzt=[c.pfad])[0])
+
+
+def test_zeilenumbruch_im_titel_zerlegt_den_verlauf_nicht(sp):
+    for z in ("\r", "\x85", "\u2028", "\n"):
+        with pytest.raises(Ablehnung):
+            merken(sp, titel=f"Erste Zeile{z}zweite Zeile")
+    n, _ = merken(sp)
+    for z in ("\r", "\n"):
+        with pytest.raises(Ablehnung, match="eine Zeile"):
+            sp.umordnen(n.pfad, n.version, "Claude", titel=f"Erste Zeile{z}zweite Zeile")
+    # Steht so etwas schon im Verlauf, etwa von Hand, bleiben die Seiten trotzdem lesbar
+    sp._git("commit", "-q", "--allow-empty", "-m", "Neu: eins\u2028zwei\x85drei", autor="Claude")
+    assert sp.tage()[0]["je"]["Claude"] == 2 and "drei" in sp.aenderungen(1)[0]["was"]
+
+
+def test_endloser_text_haelt_nichts_auf(sp):
+    n, _ = merken(sp)
+    anfang = time.perf_counter()
+    for text in ("token:" * 60_000, "-eyJabcdefghij" * 30_000):
+        with pytest.raises(Ablehnung, match="zu lang"):
+            sp.ergaenzen(n.pfad, text, "Gespräch heute", "Claude")
+        with pytest.raises(Ablehnung, match="zu lang"):
+            sp.bestaetigen(n.pfad, n.version, text, "Claude")
+    pruefung.geheimnis("token:" * 2600), pruefung.geheimnis("passwort" * 2000), pruefung.geheimnis("-eyJabcdefghij" * 1100)
+    assert time.perf_counter() - anfang < 3
+
+
+def test_besitz_folgt_keinem_link(tmp_path, monkeypatch):
+    import start
+    (tmp_path / "ordner").mkdir()
+    (tmp_path / "ordner" / "datei").write_text("x")
+    (tmp_path / "fremd").symlink_to("/etc")
+    geaendert = []
+    monkeypatch.setattr(start.os, "chown", lambda name, *_, dir_fd, follow_symlinks: geaendert.append((name, follow_symlinks)))
+    start.besitz(tmp_path, (54321, 54321))
+    assert {n for n, _ in geaendert} == {".", "ordner", "datei", "fremd"} and not any(f for _, f in geaendert)
